@@ -2,9 +2,8 @@
  * PixelUnion CSAT pop-up (downstream addition, see changes.md).
  *
  * Shows a Formbricks link survey in an iframe card. No dependencies, no cookies,
- * no user identifiers. Asks on the 3rd visit, after 15s of visible time. Once the
- * survey is completed: not again for 90 days. If it was closed or ignored: asked
- * again after 21 days, up to 3 times, then every 90 days.
+ * no user identifiers. Asks on the 3rd visit, after 15s of visible time, then at
+ * most once every 90 days per browser, whether it was answered, closed or ignored.
  *
  * nginx caches .js for a year: when this file changes, ship it as csat.v2.js
  * (and update the <script> tag in app.html) instead of editing it in place.
@@ -19,9 +18,7 @@
       surveyUrl: 'https://app.formbricks.com/s/cmv85sto08pof01uifslyipfq?embed=true',
       minVisits: 3,
       delaySeconds: 15,
-      cooldownDays: 90, // after the survey was completed, or after `maxAttempts` unanswered asks
-      dismissCooldownDays: 21, // after an unanswered ask (closed, ignored): ask again this much later
-      maxAttempts: 3, // unanswered asks before falling back to `cooldownDays`
+      cooldownDays: 90, // after the pop-up was shown, whatever the outcome (answered, closed, ignored)
       sampleRate: 1, // 1 = everyone, 0.1 = 10% of browsers
       // Card size in px. The embed does not report its height, so this is fixed: raise
       // `height` if a later question (e.g. the comment box) starts to scroll.
@@ -77,16 +74,7 @@
   }
 
   function onCooldown(state) {
-    if (!state.lastShown) return false;
-    var long = state.completed || (state.attempts || 0) >= cfg.maxAttempts;
-    var days = long ? cfg.cooldownDays : cfg.dismissCooldownDays;
-    return Date.now() - state.lastShown < days * DAY_MS;
-  }
-
-  function markCompleted() {
-    var state = load();
-    state.completed = true;
-    save(state);
+    return !!state.lastShown && Date.now() - state.lastShown < cfg.cooldownDays * DAY_MS;
   }
 
   function show() {
@@ -134,7 +122,6 @@
     // The embed posts the bare string "formbricksSurveyCompleted" when the survey is finished.
     function onMessage(event) {
       if (event.source !== frame.contentWindow || event.data !== 'formbricksSurveyCompleted') return;
-      markCompleted();
       setTimeout(dismiss, cfg.closeAfterCompleteMs);
     }
     close.addEventListener('click', dismiss);
@@ -178,8 +165,6 @@
       if (elapsed >= cfg.delaySeconds) {
         clearInterval(timer);
         state.lastShown = Date.now();
-        state.completed = false; // a new ask starts unanswered
-        state.attempts = (state.attempts || 0) + 1;
         if (save(state)) show();
       }
     }, 1000);
