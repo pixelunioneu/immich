@@ -1,17 +1,19 @@
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { queryClient } from '#lib/queries/client.ts';
+import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
+import { getAboutInfoQuery } from '#lib/queries/server-info.query.ts';
+import { Route } from '#lib/route.ts';
+import { isSharedLinkRoute } from '#lib/utils/navigation.ts';
 import {
-  getAboutInfo,
   getMyPreferences,
   getMyUser,
   logout,
   type UserAdminResponseDto,
   type UserPreferencesResponseDto,
 } from '@immich/sdk';
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import { eventManager } from '$lib/managers/event-manager.svelte';
-import { Route } from '$lib/route';
-import { isSharedLinkRoute } from '$lib/utils/navigation';
 
 class AuthManager {
   isPurchased = $state(false);
@@ -61,7 +63,13 @@ class AuthManager {
 
   async refresh() {
     try {
-      const [user, preferences] = await Promise.all([getMyUser(), getMyPreferences()]);
+      const [user, preferences] = await Promise.all([
+        getMyUser(),
+        getMyPreferences(),
+        queryClient.query(getUserConfigQuery()),
+      ]);
+      // PixelUnion: upstream preloads the admin config here for admins. /api/admin/config is a
+      // blocked route on this fork (404), and a failed preload would leave the admin signed out.
       this.#preferences = preferences;
       this.#user = user;
 
@@ -69,7 +77,7 @@ class AuthManager {
         this.isPurchased = true;
       } else {
         // check server status
-        const serverInfo = await getAboutInfo().catch(() => {});
+        const serverInfo = await queryClient.query(getAboutInfoQuery()).catch(() => {});
         if (serverInfo?.licensed) {
           this.isPurchased = true;
         }
