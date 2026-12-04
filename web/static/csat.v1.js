@@ -7,7 +7,11 @@
  *
  * When it asks: on the 3rd visit, after 15s of visible time. After it has been shown it stays
  * away for 120 days, whether it was answered, closed or ignored. "Remind me later" asks
- * again after 14 days instead (at most `maxSnoozes` times).
+ * again after 14 days instead, as often as the person asks for it.
+ *
+ * Besides the answer, the pop-up counts what happened to it (shown, answered, snoozed, closed)
+ * with anonymous events (POST /api/csat/event). No identifier is attached, so nothing links an
+ * event to a person: pu-api only keeps a counter per day and event.
  *
  * nginx caches .js for a year: when this file changes after it has shipped, ship it as
  * csat.v2.js (and update the <script> tag in app.html) instead of editing it in place.
@@ -26,7 +30,6 @@
       delaySeconds: 15,
       cooldownDays: 120, // after the pop-up was shown, whatever the outcome (answered, closed, ignored)
       snoozeDays: 14, // "Remind me later"
-      maxSnoozes: 2, // after this many snoozes the button is hidden
       sampleRate: 1, // 1 = everyone, 0.1 = 10% of browsers
       width: 340,
       closeAfterSendMs: 4000, // leave the thank-you visible this long, then close
@@ -139,6 +142,28 @@
     return 'https://api.prd.tech.pixelunion.eu';
   }
 
+  // Anonymous outcome counter ("shown", "answered", "snoozed", "closed"). Fire and forget:
+  // a failure here must never get in the way of the pop-up.
+  function track(event) {
+    var base = apiBase();
+    if (!base) {
+      console.info('[csat] localhost: event not sent', event);
+      return;
+    }
+    try {
+      fetch(base + '/api/csat/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: event, v: cfg.scriptVersion }),
+        keepalive: true,
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+      }).catch(function () {});
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
   function submit(payload) {
     var base = apiBase();
     if (!base) {
@@ -248,6 +273,7 @@
     var dark = document.documentElement.classList.contains('dark');
     var score = 0;
     var draft = '';
+    var outcome = null; // the first thing that happened to this card; later ones are not counted
     var timer = null;
 
     var host = el('div');
@@ -274,6 +300,12 @@
     });
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
+    function settle(event) {
+      if (outcome) return;
+      outcome = event;
+      track(event);
+    }
+
     function dismiss() {
       if (timer) clearTimeout(timer);
       themeWatch.disconnect();
@@ -281,21 +313,25 @@
       host.remove();
     }
 
+    function close() {
+      settle('closed');
+      dismiss();
+    }
+
     function onKey(event) {
-      if (event.key === 'Escape') dismiss();
+      if (event.key === 'Escape') close();
     }
 
     function snooze() {
       // "Remind me later": ask again sooner than the default 120 days.
       var next = load();
       next.nextShow = Date.now() + cfg.snoozeDays * DAY_MS;
-      next.snoozes = (next.snoozes || 0) + 1;
       save(next);
+      settle('snoozed');
       dismiss();
     }
 
     function remindButton() {
-      if ((state.snoozes || 0) >= cfg.maxSnoozes) return null;
       var btn = el('button', { class: 'btn outline', type: 'button' });
       btn.textContent = t.remind;
       btn.addEventListener('click', snooze);
@@ -377,7 +413,10 @@
           comment: comment.value.trim().slice(0, cfg.maxComment),
           locale: locale(),
           v: cfg.scriptVersion,
-        }).then(stepThanks, function () {
+        }).then(function () {
+          settle('answered');
+          stepThanks();
+        }, function () {
           send.disabled = false;
           send.textContent = t.send;
           error.textContent = t.error;
@@ -396,10 +435,11 @@
       timer = setTimeout(dismiss, cfg.closeAfterSendMs);
     }
 
-    closeBtn.addEventListener('click', dismiss);
+    closeBtn.addEventListener('click', close);
     document.addEventListener('keydown', onKey);
     stepScore();
     document.body.appendChild(host);
+    track('shown');
   }
 
   function start() {
