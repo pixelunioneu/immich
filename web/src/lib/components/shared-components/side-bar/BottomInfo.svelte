@@ -13,8 +13,10 @@
   let storageWarningShown = $derived(getCurrentStorageLevel(storageQuery.data) !== StorageWarningLevel.None);
 </script>
 
-<div class="ms-4 mt-auto overflow-hidden rounded-lg">
-  <StorageSpace />
+<div class="ms-4 mt-auto">
+  <div class="overflow-hidden rounded-lg">
+    <StorageSpace />
+  </div>
   <StorageWarningInfo />
   {#if !storageWarningShown}
     <ReferralInfo />

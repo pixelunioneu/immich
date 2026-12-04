@@ -21,7 +21,7 @@
 </script>
 
 {#if level !== StorageWarningLevel.None}
-  <div class="ps-4 text-sm">
+  <div class="text-sm">
     <button
       type="button"
       {onclick}

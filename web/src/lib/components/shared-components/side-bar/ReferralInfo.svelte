@@ -30,7 +30,7 @@
 </script>
 
 {#if eligible && hasReferral}
-  <div class="ps-4 text-sm">
+  <div class="text-sm">
     <a
       href={Route.referral()}
       class="mt-2 flex w-full min-w-52 place-items-center justify-between rounded-lg border border-immich-primary/20 p-2 shadow-md dark:border-immich-dark-primary/10 dark:bg-immich-dark-primary/10"
