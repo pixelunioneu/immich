@@ -93,8 +93,28 @@ describe('SentryManager', () => {
     eventManager.emit('AuthUserLoaded', user);
 
     expect(Sentry.init).toHaveBeenCalledTimes(1);
-    expect(Sentry.init).toHaveBeenCalledWith({ dsn: 'https://dsn.test/1', integrations: [], tracesSampleRate: 0 });
+    expect(Sentry.init).toHaveBeenCalledWith({
+      dsn: 'https://dsn.test/1',
+      // The test browser runs on localhost
+      environment: 'development',
+      integrations: [],
+      tracesSampleRate: 0,
+      beforeSend: expect.any(Function),
+    });
     expect(Sentry.setUser).toHaveBeenCalledWith({ id: user.id, email: user.email });
+  });
+
+  it('drops AbortError events and keeps other errors', async () => {
+    const { authManager, eventManager } = await load();
+    authManager.setPreferences(withTelemetry(true));
+    eventManager.emit('AuthUserLoaded', user);
+
+    const { beforeSend } = vi.mocked(Sentry.init).mock.calls[0][0]!;
+    const abort = { exception: { values: [{ type: 'AbortError', value: 'The operation was aborted.' }] } };
+    const real = { exception: { values: [{ type: 'TypeError', value: 'x is undefined' }] } };
+
+    expect(beforeSend!(abort as never, {})).toBeNull();
+    expect(beforeSend!(real as never, {})).toBe(real);
   });
 
   it('initializes only once', async () => {
