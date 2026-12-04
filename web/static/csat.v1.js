@@ -412,15 +412,18 @@
           comment: comment.value.trim().slice(0, cfg.maxComment),
           locale: locale(),
           v: cfg.scriptVersion,
-        }).then(function () {
-          settle('answered');
-          stepThanks();
-        }, function () {
-          send.disabled = false;
-          send.textContent = t.send;
-          error.textContent = t.error;
-          error.hidden = false;
-        });
+        }).then(
+          function () {
+            settle('answered');
+            stepThanks();
+          },
+          function () {
+            send.disabled = false;
+            send.textContent = t.send;
+            error.textContent = t.error;
+            error.hidden = false;
+          },
+        );
       });
       comment.focus();
     }
