@@ -133,12 +133,11 @@
     return !!state.nextShow && Date.now() < state.nextShow;
   }
 
-  // Same host rule as web/src/lib/utils/pu-api.ts. Returns '' on localhost: nothing is sent.
+  // The prod PixelUnion API. Returns '' on localhost: nothing is sent.
   function apiBase() {
     if (cfg.apiBase) return cfg.apiBase.replace(/\/$/, '');
     var host = location.hostname;
     if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || /\.localhost$/.test(host)) return '';
-    if (host.indexOf('nonprd.tech.pixelunion.eu') !== -1) return 'https://api.nonprd.tech.pixelunion.eu';
     return 'https://api.prd.tech.pixelunion.eu';
   }
 
