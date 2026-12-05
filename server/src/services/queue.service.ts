@@ -28,6 +28,7 @@ import {
 } from 'src/enum.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
+import { isSharedWorker } from 'src/tenancy/shared-mode.js';
 import type { ConcurrentQueueName, JobItem } from 'src/types.js';
 import { handlePromiseError } from 'src/utils/misc.js';
 
@@ -45,7 +46,11 @@ export class QueueService extends BaseService {
   async onConfigInit({ newConfig: config }: ArgOf<'ConfigInit'>) {
     if (this.worker === ImmichWorker.Microservices) {
       this.updateConcurrency(config);
-      return;
+      // PixelUnion: the API schedules the nightly jobs, and a shared API has no tenant to
+      // schedule them for. Next to one, the tenant's own worker does it.
+      if (!isSharedWorker()) {
+        return;
+      }
     }
 
     this.nightlyJobsLock = await this.databaseRepository.tryLock(DatabaseLock.NightlyJobs);

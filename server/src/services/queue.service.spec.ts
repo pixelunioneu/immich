@@ -31,6 +31,26 @@ describe(QueueService.name, () => {
     });
   });
 
+  describe('onConfigInit', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('should leave the nightly jobs to the API in a worker', async () => {
+      await sut.onConfigInit({ newConfig: defaults });
+      expect(mocks.cron.create).not.toHaveBeenCalled();
+    });
+
+    // PixelUnion
+    it('should schedule the nightly jobs in a worker next to a shared API', async () => {
+      vi.stubEnv('PU_SHARED_WORKER', 'true');
+      mocks.database.tryLock.mockResolvedValue(true);
+      mocks.cron.create.mockReturnValue(void 0);
+      await sut.onConfigInit({ newConfig: defaults });
+      expect(mocks.cron.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'NightlyJobs', start: true }));
+    });
+  });
+
   describe('handleNightlyJobs', () => {
     it('should run the scheduled jobs', async () => {
       await sut.handleNightlyJobs();

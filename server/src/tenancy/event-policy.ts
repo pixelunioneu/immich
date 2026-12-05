@@ -22,7 +22,8 @@ const skip = (owner: string): HandlerPolicy => ({ action: 'skip', owner });
 const MIGRATE_HOOK = 'the migrate step that runs before a tenant is routed to this version';
 const TENANT_WORKER = "the tenant's own worker, which still boots with one tenant";
 const ACTIVATION = 'tenant activation, on the first request for a tenant';
-const SCHEDULER = 'an external scheduler that triggers nightly work per tenant';
+const SCHEDULER =
+  "the tenant's own worker, which schedules the nightly jobs itself next to a shared API and has to be running at that time";
 const PROCESS = 'this process, from the config template (not tenant data)';
 
 const RUN: HandlerPolicy = { action: 'run', owner: PROCESS };
