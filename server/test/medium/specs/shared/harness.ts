@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
+import { StorageFolder } from 'src/enum.js';
 import type { DB } from 'src/schema/index.js';
 
 /**
@@ -101,6 +102,8 @@ export const startSharedApi = async (
     /** Start a Valkey for this harness and point the server at it. */
     valkey?: boolean;
     configTemplate?: string;
+    /** Leave the storage folders of the tenants without marker files, like a volume that is not mounted. */
+    markers?: false;
   } = {},
 ): Promise<SharedHarness> => {
   const tenantNames = options.tenants ?? ['alpha', 'beta'];
@@ -153,6 +156,14 @@ export const startSharedApi = async (
 
     const mediaRoot = join(directory, 'media', CELL, name);
     mkdirSync(mediaRoot, { recursive: true });
+    // A tenant that has been used has the marker file of every storage folder (its worker writes them at
+    // boot); activation refuses a tenant without them.
+    if (options.markers !== false) {
+      for (const folder of Object.values(StorageFolder)) {
+        mkdirSync(join(mediaRoot, folder), { recursive: true });
+        writeFileSync(join(mediaRoot, folder, '.immich'), String(Date.now()));
+      }
+    }
 
     tenants[name] = { name, host: `${name}.${BASE_DOMAIN}`, database, role, mediaRoot, db };
   }
