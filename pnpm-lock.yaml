@@ -1021,6 +1021,9 @@ importers:
       prettier-eslint:
         specifier: ^17.1.2
         version: 17.1.2(@typescript/typescript6@6.0.2)(jiti@2.7.0)(prettier-plugin-svelte@4.1.1(prettier@3.9.10)(svelte@5.57.2(@typescript-eslint/types@8.72.0)))(supports-color@8.1.1)(svelte-eslint-parser@1.9.0(svelte@5.57.2(@typescript-eslint/types@8.72.0)))
+      socket.io-client:
+        specifier: ^4.8.4
+        version: 4.8.4(supports-color@8.1.1)
       sql-formatter:
         specifier: ^15.0.0
         version: 15.9.0
