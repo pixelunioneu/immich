@@ -83,5 +83,7 @@ env._.path = "./node_modules/.bin"
 run = "playwright test --config playwright.pu.config.ts"
 
 [tasks."pu-playwright-install"]
+# playwright comes from the e2e install, so it must finish first (sibling depends run in parallel)
+depends = [":install"]
 env._.path = "./node_modules/.bin"
 run = "playwright install --with-deps chromium"
