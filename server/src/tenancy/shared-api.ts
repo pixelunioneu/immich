@@ -3,6 +3,7 @@ import type { KyselyConfig } from 'kysely';
 import type { Notice } from 'postgres';
 import type { EnvData } from 'src/repositories/config.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { TenantActivation } from 'src/tenancy/activation/tenant-activation.js';
 import { getTenantKyselyConfig } from 'src/tenancy/database/tenant-dialect.js';
 import { TenantPools } from 'src/tenancy/database/tenant-pools.js';
 import { isSharedApi } from 'src/tenancy/shared-mode.js';
@@ -45,6 +46,11 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
   if (!settings) {
     return null;
   }
+  // The vector extension is found once per process. With many databases behind one process
+  // it must not depend on which tenant happened to be asked first.
+  if (!env.database.vectorExtension) {
+    throw new Error('Shared mode: DB_VECTOR_EXTENSION must be set');
+  }
 
   const directory = new FileTenantDirectory(settings.tenantFile, {
     onError: (error) => console.error('Shared mode: could not reload the tenant file, keeping the last one:', error),
@@ -70,6 +76,7 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
     providers: [
       { provide: TenantRegistry, useValue: registry },
       { provide: TenantPools, useValue: pools },
+      TenantActivation,
       { provide: StorageRepository, useFactory: closedStorageRepository },
     ],
   };

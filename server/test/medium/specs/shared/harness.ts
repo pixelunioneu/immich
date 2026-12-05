@@ -195,6 +195,7 @@ export const startSharedApi = async (
     PU_SHARED_BASE_DOMAIN: BASE_DOMAIN,
     PU_SHARED_TENANT_FILE: tenantFile,
     PU_SHARED_CELL: CELL,
+    DB_VECTOR_EXTENSION: 'vectorchord',
     PU_SHARED_DB_NAME_TEMPLATE: names.database('{tenant}'),
     PU_SHARED_DB_ROLE_TEMPLATE: names.role('{tenant}'),
     PU_SHARED_MEDIA_ROOT_TEMPLATE: join(directory, 'media', '{storageServer}', '{tenant}'),

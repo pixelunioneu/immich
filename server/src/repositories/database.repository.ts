@@ -281,6 +281,27 @@ export class DatabaseRepository {
     return this.db.selectFrom('kysely_migrations').select(['name', 'timestamp']).orderBy('name', 'asc').execute();
   }
 
+  /**
+  PixelUnion: set the probe counts from how the vector indexes are built now, without
+  rebuilding anything. A shared API uses it when it first serves a tenant; it never reindexes.
+  */
+  async loadVectorProbes(): Promise<void> {
+    if ((await getVectorExtension(this.db)) !== DatabaseExtension.VectorChord) {
+      return;
+    }
+
+    const names = Object.values(VectorIndex);
+    const { rows } = await sql<{
+      indexdef: string;
+      indexname: string;
+    }>`SELECT indexdef, indexname FROM pg_indexes WHERE indexname = ANY(ARRAY[${sql.join(names)}])`.execute(this.db);
+    for (const { indexname, indexdef } of rows) {
+      const matches = indexdef.match(/(?<=lists = \[)\d+/g);
+      const lists = matches && matches.length > 0 ? Number(matches[0]) : 1;
+      probes[indexname as VectorIndex] = this.targetProbeCount(lists);
+    }
+  }
+
   async getSchemaDrift() {
     const source = schemaFromCode({
       overrides: true,
