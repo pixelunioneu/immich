@@ -37,7 +37,6 @@ At PixelUnion, we value openness and open source. This document is a short index
 31. FUTO Backups not available (upstream v3.4): not mounted, not in the image, not in the UI, routes blocked
 32. Passkeys disabled (upstream v3.4): `/api/passkeys` blocked, no passkey settings, no passkey domain on iOS
 33. Fork test suite and merge guards (`pu-*` specs, controller snapshot, version parity)
-34. CSAT feedback pop-up (own-style, anonymous, 120-day cooldown, answers in pu-api; `web/static/csat.v1.js`)
 
 The numbers are local to this file. The Notion page "Immich Fork: PixelUnion Changes vs Upstream" has the detail for each change: what, which files, why, and how to resolve it in a merge.
 
