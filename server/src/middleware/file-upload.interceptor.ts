@@ -14,6 +14,8 @@ import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { requestTenant, runAsTenant } from 'src/tenancy/tenant-context.js';
 import type { ImmichFile, UploadFile, UploadFiles } from 'src/types.js';
 import { asUploadRequest, mapToUploadFile } from 'src/utils/asset.util.js';
 
@@ -30,6 +32,11 @@ export function getFiles(files: UploadFiles) {
 }
 
 type ImmichMulterFile = Express.Multer.File & { uuid: string };
+
+// PixelUnion: multer calls back from stream events, outside the async context of the request. On a shared API every
+// callback names its tenant again, from the request, and runs inside it.
+const asRequestTenant = <T>(request: object, fn: () => T): T =>
+  isSharedApi() ? runAsTenant(requestTenant(request), fn) : fn();
 
 interface Callback<T> {
   (error: Error): void;
@@ -88,7 +95,11 @@ export class FileUploadInterceptor implements NestInterceptor {
 
   private fileFilter(request: AuthRequest, file: Express.Multer.File, callback: multer.FileFilterCallback) {
     try {
-      callback(null, this.assetService.canUploadFile(asUploadRequest(request, file)));
+      // PixelUnion:
+      callback(
+        null,
+        asRequestTenant(request, () => this.assetService.canUploadFile(asUploadRequest(request, file))),
+      );
     } catch (error: Error | any) {
       callback(error);
     }
@@ -101,9 +112,23 @@ export class FileUploadInterceptor implements NestInterceptor {
       } else {
         this.logger.error(`Upload failed with: ${error}`);
       }
-      this.assetService.onUploadError(request, file).catch(this.logger.error);
+      // PixelUnion: an emitter calls this, so a failure to name the tenant is logged and not thrown.
+      try {
+        asRequestTenant(request, () => this.assetService.onUploadError(request, file)).catch(this.logger.error);
+      } catch (error) {
+        this.logger.error(`Upload failed with: ${error}`);
+      }
     });
 
+    try {
+      // PixelUnion:
+      asRequestTenant(request, () => this.storeFile(request, file, callback));
+    } catch (error: Error | any) {
+      callback(error);
+    }
+  }
+
+  private storeFile(request: AuthRequest, file: Express.Multer.File, callback: Callback<Partial<ImmichFile>>) {
     try {
       (file as ImmichMulterFile).uuid = randomUUID();
 
@@ -143,11 +168,15 @@ export class FileUploadInterceptor implements NestInterceptor {
     }
   }
 
-  private removeFile(_request: AuthRequest, file: Express.Multer.File, callback: (error: Error | null) => void) {
-    this.storageRepository
-      .unlink(file.path)
-      .then(() => callback(null))
-      .catch(callback);
+  private removeFile(request: AuthRequest, file: Express.Multer.File, callback: (error: Error | null) => void) {
+    try {
+      // PixelUnion:
+      asRequestTenant(request, () => this.storageRepository.unlink(file.path))
+        .then(() => callback(null))
+        .catch(callback);
+    } catch (error) {
+      callback(error as Error);
+    }
   }
 
   private getHandler(route: RouteKey) {

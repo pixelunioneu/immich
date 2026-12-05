@@ -1,12 +1,13 @@
 import { NotFoundException, StreamableFile } from '@nestjs/common';
 import { NextFunction, Response } from 'express';
-import { access, constants } from 'node:fs/promises';
+import { access, constants, type FileHandle } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { promisify } from 'node:util';
 import { CacheControl } from 'src/enum.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { currentTenant } from 'src/tenancy/tenant-context.js';
 import { onRouteError } from 'src/utils/logger.js';
 
 export function getFileNameWithoutExtension(path: string): string {
@@ -55,15 +56,21 @@ export const sendFile = async (
   const _sendFile = (path: string, options: SendFileOptions) =>
     promisify<string, SendFileOptions>(res.sendFile).bind(res)(path, options);
 
-  try {
-    // PixelUnion: stored paths are not host paths on a shared API. Closed until translated.
-    if (isSharedApi()) {
-      throw new Error('Sending files is not available on a shared API yet');
-    }
+  // PixelUnion: on a shared API the file is opened through ContainedFs and sent from that descriptor.
+  let handle: FileHandle | undefined;
+  let containedFs: typeof import('src/tenancy/storage/shared-contained-fs.js').containedFs | undefined;
 
+  try {
     const file = await handler();
 
-    await access(file.path, constants.R_OK);
+    if (isSharedApi()) {
+      // A stored path is not a host path, and a link in the tenant's directory must not be followed.
+      // Loaded here and not at the top: this module is imported everywhere, the file access only on a shared API.
+      ({ containedFs } = await import('src/tenancy/storage/shared-contained-fs.js'));
+      handle = await containedFs.open(currentTenant('sending a file'), file.path, constants.O_RDONLY);
+    } else {
+      await access(file.path, constants.R_OK);
+    }
 
     const cacheControlHeader = cacheControlHeaders[file.cacheControl];
     if (cacheControlHeader) {
@@ -76,12 +83,16 @@ export const sendFile = async (
       res.header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.fileName)}`);
     }
 
-    return await _sendFile(file.path, { dotfiles: 'allow' });
+    // PixelUnion: from the descriptor, so range requests, ETag and conditional requests work as before.
+    return await _sendFile(handle && containedFs ? containedFs.fdPath(handle.fd) : file.path, { dotfiles: 'allow' });
   } catch (error: Error | any) {
     const { canWrite } = onRouteError(undefined, res, error, logger);
     if (canWrite) {
       next(new NotFoundException());
     }
+  } finally {
+    // PixelUnion: when the response is done or has failed.
+    await handle?.close().catch(() => {});
   }
 };
 

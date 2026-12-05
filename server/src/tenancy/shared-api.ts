@@ -2,12 +2,15 @@ import type { Provider } from '@nestjs/common';
 import type { KyselyConfig } from 'kysely';
 import type { Notice } from 'postgres';
 import type { EnvData } from 'src/repositories/config.repository.js';
+import { MediaRepository } from 'src/repositories/media.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { TenantActivation } from 'src/tenancy/activation/tenant-activation.js';
 import { getTenantKyselyConfig } from 'src/tenancy/database/tenant-dialect.js';
 import { TenantPools } from 'src/tenancy/database/tenant-pools.js';
 import { isSharedApi } from 'src/tenancy/shared-mode.js';
-import { closedStorageRepository } from 'src/tenancy/storage/closed-storage.repository.js';
+import { storageCheck } from 'src/tenancy/storage/storage-check.js';
+import { TenantMediaRepository } from 'src/tenancy/storage/tenant-media.repository.js';
+import { TenantStorageRepository } from 'src/tenancy/storage/tenant-storage.repository.js';
 import { FileTenantDirectory, TenantDirectory } from 'src/tenancy/tenant-directory.js';
 import { TenantRegistry } from 'src/tenancy/tenant-registry.js';
 
@@ -67,6 +70,7 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
 
   // The first thing asked of a tenant: is its database there, and is it really its own.
   registry.addCheck({ name: 'database', run: (tenant) => pools.verify(tenant) });
+  registry.addCheck(storageCheck);
 
   return {
     registry,
@@ -77,7 +81,8 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
       { provide: TenantRegistry, useValue: registry },
       { provide: TenantPools, useValue: pools },
       TenantActivation,
-      { provide: StorageRepository, useFactory: closedStorageRepository },
+      { provide: StorageRepository, useClass: TenantStorageRepository },
+      { provide: MediaRepository, useClass: TenantMediaRepository },
     ],
   };
 };
