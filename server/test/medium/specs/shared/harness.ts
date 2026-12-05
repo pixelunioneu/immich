@@ -8,6 +8,7 @@ import http from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import type { DB } from 'src/schema/index.js';
 
 /**
@@ -21,6 +22,10 @@ tenant roles that own their database and have no rights anywhere else.
 
 export const BASE_DOMAIN = 'shared.test';
 export const CELL = 'cell1';
+
+/** The image the e2e stack runs, so it is usually on the machine already. */
+const VALKEY_IMAGE =
+  'ghcr.io/valkey-io/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7';
 
 export type SeedDb = Kysely<DB>;
 
@@ -37,6 +42,8 @@ export interface SharedTenant {
 export interface SharedHarness {
   app: INestApplication;
   port: number;
+  /** Set when the harness was started with `valkey: true`. */
+  valkey?: { host: string; port: number };
   tenants: Record<string, SharedTenant>;
   directory: string;
   loginUrl: (database: string) => string;
@@ -91,6 +98,8 @@ export const startSharedApi = async (
     env?: Record<string, string>;
     /** Extra tenants in the tenant file that get no database or media root. */
     records?: Record<string, Partial<TenantFileRecord>>;
+    /** Start a Valkey for this harness and point the server at it. */
+    valkey?: boolean;
     configTemplate?: string;
   } = {},
 ): Promise<SharedHarness> => {
@@ -170,6 +179,16 @@ export const startSharedApi = async (
   const configFile = join(directory, 'config.yaml');
   writeFileSync(configFile, options.configTemplate ?? 'machineLearning:\n  enabled: false\n');
 
+  let valkeyContainer: StartedTestContainer | undefined;
+  let valkey: { host: string; port: number } | undefined;
+  if (options.valkey) {
+    valkeyContainer = await new GenericContainer(VALKEY_IMAGE)
+      .withExposedPorts(6379)
+      .withWaitStrategy(Wait.forLogMessage(/Ready to accept connections/))
+      .start();
+    valkey = { host: valkeyContainer.getHost(), port: valkeyContainer.getMappedPort(6379) };
+  }
+
   const port = await freePort();
   const env: Record<string, string> = {
     PU_SHARED_API: 'true',
@@ -187,6 +206,7 @@ export const startSharedApi = async (
     // On purpose: the login URL names the first tenant's database. If anything took the
     // database from the URL instead of from the tenant, every tenant would land there.
     DB_URL: loginUrl(names.database(tenantNames[0])),
+    ...(valkey && { REDIS_HOSTNAME: valkey.host, REDIS_PORT: String(valkey.port) }),
     ...options.env,
   };
   const saved: Record<string, string | undefined> = {};
@@ -270,9 +290,23 @@ export const startSharedApi = async (
     }
     clearEnvCache();
     rmSync(directory, { recursive: true, force: true });
+    await valkeyContainer?.stop();
   };
 
-  return { app, port, tenants, directory, loginUrl, adminUrl, names, writeTenantFile, request, keepAliveAgent, close };
+  return {
+    app,
+    port,
+    valkey,
+    tenants,
+    directory,
+    loginUrl,
+    adminUrl,
+    names,
+    writeTenantFile,
+    request,
+    keepAliveAgent,
+    close,
+  };
 };
 
 /** A user with an API key, written straight into a tenant's database. */
