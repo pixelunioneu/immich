@@ -10,7 +10,7 @@ that serves many tenants: make it per tenant (`perTenant`, the tenant storage re
 tenant config), or add it to the list here with the reason it is safe. Do not add to a list
 without a reason.
 */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serverEvents } from 'src/repositories/websocket.repository.js';
@@ -267,6 +267,11 @@ describe('PixelUnion shared mode invariants', () => {
       ['src/services/queue.service.ts', 'isSharedWorker()'],
       ['src/services/pixelunion-auth.service.ts', 'tenantSecrets()'],
       ['src/repositories/crypto.repository.ts', 'hashFile is not available on a shared API'],
+      ['src/repositories/telemetry.repository.ts', 'views: metricViews(isSharedApi())'],
+      ['src/dtos/env.dto.ts', 'PU_SHARED_API'],
+      ['src/utils/database.ts', 'export const logKyselyEvent'],
+      ['src/utils/database.ts', 'export const onPostgresNotice'],
+      ['src/repositories/websocket.repository.ts', 'shared.clientSend('],
     ])('%s still has %s', (file, needle) => {
       expect(read(file)).toContain(needle);
     });
@@ -287,9 +292,11 @@ describe('PixelUnion shared mode invariants', () => {
       const tenancy = walk(join(serverRoot, 'src/tenancy'));
       const users = tenancy.filter((file) => /TelemetryRepository|telemetryRepository|\.metrics?\b/.test(read(file)));
       expect(users).toEqual([]);
-      if (existsSync(join(serverRoot, 'src/repositories/telemetry.repository.ts'))) {
-        expect(read('src/repositories/telemetry.repository.ts')).not.toMatch(/tenant/i);
-      }
+      // The telemetry repository never learns which tenant a request is for: it only knows whether the
+      // process is shared, to keep the host of a request off the metric labels.
+      const telemetry = read('src/repositories/telemetry.repository.ts');
+      expect(telemetry).not.toMatch(/currentTenant|peekTenant|requestTenant|tenant-context|runAsTenant/);
+      expect(telemetry).toContain('createDenyListAttributesProcessor(TENANT_NAMING_ATTRIBUTES)');
     });
   });
 });

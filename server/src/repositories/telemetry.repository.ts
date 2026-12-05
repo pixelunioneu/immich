@@ -8,7 +8,7 @@ import { IORedisInstrumentation } from '@opentelemetry/instrumentation-ioredis';
 import { NestInstrumentation } from '@opentelemetry/instrumentation-nestjs-core';
 import { PgInstrumentation } from '@opentelemetry/instrumentation-pg';
 import { resourceFromAttributes } from '@opentelemetry/resources';
-import { AggregationType } from '@opentelemetry/sdk-metrics';
+import { AggregationType, createDenyListAttributesProcessor, type ViewOptions } from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { snakeCase, startCase } from 'lodash-es';
@@ -19,6 +19,7 @@ import { excludePaths, serverVersion } from 'src/constants.js';
 import { ImmichTelemetry, MetadataKey } from 'src/enum.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 
 type MetricGroupOptions = { enabled: boolean };
 
@@ -55,6 +56,41 @@ const aggregationBoundaries = [
   0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 25, 50, 75, 100, 250, 500, 750, 1000, 2500, 5000, 7500, 10_000,
 ];
 
+// PixelUnion: on a shared API the host of a request is the tenant, and the HTTP instrumentation labels its
+// metrics with the host. Metrics never carry the tenant, so these are taken off every duration metric there.
+export const TENANT_NAMING_ATTRIBUTES = [
+  'server.address',
+  'client.address',
+  'net.host.name',
+  'net.peer.name',
+  'http.host',
+  'http.url',
+  'http.target',
+  'url.full',
+  'url.path',
+  'url.query',
+];
+
+export const metricViews = (shared: boolean): ViewOptions[] => {
+  const durations: ViewOptions = {
+    instrumentName: '*',
+    instrumentUnit: 'ms',
+    aggregation: {
+      type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
+      options: { boundaries: aggregationBoundaries },
+    },
+  };
+  if (!shared) {
+    return [durations];
+  }
+  const withoutTenant = [createDenyListAttributesProcessor(TENANT_NAMING_ATTRIBUTES)];
+  return [
+    { ...durations, attributesProcessors: withoutTenant },
+    // The stable HTTP metrics are in seconds. Units, so that no instrument matches two views.
+    { instrumentName: '*', instrumentUnit: 's', attributesProcessors: withoutTenant },
+  ];
+};
+
 let instance: NodeSDK | undefined;
 let metricsServer: Server | undefined;
 
@@ -88,16 +124,8 @@ export const bootstrapTelemetry = (port: number) => {
       new NestInstrumentation(),
       new PgInstrumentation(),
     ],
-    views: [
-      {
-        instrumentName: '*',
-        instrumentUnit: 'ms',
-        aggregation: {
-          type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
-          options: { boundaries: aggregationBoundaries },
-        },
-      },
-    ],
+    // PixelUnion: the same view as before, plus the tenant kept out of the labels on a shared API.
+    views: metricViews(isSharedApi()),
   });
 
   instance.start();

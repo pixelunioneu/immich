@@ -51,6 +51,7 @@ const VALKEY_IMAGE = 'ghcr.io/valkey-io/valkey:9';
 const PG_PORT = 55440;
 const VALKEY_PORT = 56379;
 const API_PORT = 53283;
+const METRICS_PORT = 53284;
 const PG_PASSWORD = 'smoke-superuser';
 const LOGIN = 'smoke_login';
 const LOGIN_PASSWORD = 'smoke-login';
@@ -419,6 +420,9 @@ try {
     PU_SHARED_DB_MAX_CONNECTIONS: '460',
     IMMICH_WORKERS_INCLUDE: 'api',
     IMMICH_PORT: String(API_PORT),
+    // All telemetry on: the metrics are scraped below and must not name a tenant.
+    IMMICH_TELEMETRY_INCLUDE: 'all',
+    IMMICH_API_METRICS_PORT: String(METRICS_PORT),
     DB_URL: `postgres://${LOGIN}:${LOGIN_PASSWORD}@127.0.0.1:${PG_PORT}/postgres`,
   };
   const api = start('api', apiEnv);
@@ -541,6 +545,27 @@ try {
   for (const socket of Object.values(sockets)) {
     socket.close();
   }
+
+  // Metrics never carry the tenant: nothing in a scrape may name a tenant, its host or the base domain.
+  const scrape = await new Promise((resolveScrape, reject) => {
+    http
+      .get({ host: '127.0.0.1', port: METRICS_PORT, path: '/metrics' }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolveScrape(Buffer.concat(chunks).toString('utf8')));
+      })
+      .on('error', reject);
+  });
+  if (process.env.SMOKE_METRICS_OUT) {
+    writeFileSync(resolve(process.env.SMOKE_METRICS_OUT), scrape);
+  }
+  const metricLines = scrape.split('\n').filter((line) => line && !line.startsWith('#'));
+  const naming = new RegExp(`alpha|beta|${BASE.replaceAll('.', '\\.')}|${userIds.alpha}|${userIds.beta}`, 'i');
+  result.metrics = {
+    series: metricLines.length,
+    httpServerSeries: metricLines.filter((line) => line.startsWith('http_server')).length,
+    namingATenant: metricLines.filter((line) => naming.test(line)).slice(0, 20),
+  };
 
   // 6. measurements from outside
   if (extraTenants > 0) {

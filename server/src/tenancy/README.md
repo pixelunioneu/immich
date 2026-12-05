@@ -27,7 +27,7 @@ A worker is treated as untrusted by the shared API. It can only speak for its ow
 2. Every database pool checks which database and role it is connected as before it is used.
 3. Every file is reached by walking from the tenant's directory without following a symbolic link.
 4. A message from a worker is believed about nothing; its tenant is the channel it arrived on.
-5. Metrics never carry the tenant as a label. Log lines carry it (`tenant=<name>`), and so do the
+5. Metrics never carry the tenant as a label, and the host of a request is kept off them. Log lines carry it (`tenant=<name>`), and so do the
    trace span and the error report of a request (`pu.tenant`).
 
 ## How a request finds its tenant
