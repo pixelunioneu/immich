@@ -111,6 +111,8 @@ The code keeps tenants apart inside the process. Three things outside it have to
 - Unit specs next to the code, named `pu-*.spec.ts`.
 - `test/medium/specs/shared/`: one process, several tenants with colliding data (same user id,
   email, API key, album id, stored paths), real Postgres and Valkey.
+- `test/medium/specs/shared/smoke.mjs`: the built server (`dist/main.js`) as a shared API with a real
+  worker per tenant, and the memory and throughput measurements. Usage is at the top of the file.
 - `src/pu-shared-invariants.spec.ts`: lists of where the rest of the server keeps state,
   touches files, reads the environment and sends events. It fails when an upstream merge adds
   one, so that it gets looked at.
