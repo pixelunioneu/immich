@@ -257,6 +257,15 @@ describe('PixelUnion shared mode invariants', () => {
       ['src/middleware/websocket.adapter.ts', 'isSharedApi() || isSharedWorker()'],
       ['src/cores/storage.core.ts', 'currentTenant('],
       ['src/utils/config.ts', 'getTenantConfig('],
+      ['src/utils/file.ts', "containedFs.open(currentTenant('sending a file')"],
+      ['src/utils/file.ts', 'containedFs.fdPath(handle.fd)'],
+      ['src/middleware/file-upload.interceptor.ts', 'asRequestTenant(request, () => this.storeFile('],
+      ['src/middleware/file-upload.interceptor.ts', 'asRequestTenant(request, () => this.storageRepository.unlink('],
+      ['src/services/hls.service.ts', 'perTenant('],
+      ['src/services/search.service.ts', 'perTenant('],
+      ['src/repositories/database.repository.ts', 'perTenant('],
+      ['src/services/queue.service.ts', 'isSharedWorker()'],
+      ['src/services/pixelunion-auth.service.ts', 'tenantSecrets()'],
     ])('%s still has %s', (file, needle) => {
       expect(read(file)).toContain(needle);
     });
