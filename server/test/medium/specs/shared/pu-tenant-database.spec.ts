@@ -225,6 +225,25 @@ describe('shared API: database guards', () => {
       }
     });
 
+    it('opens no pool beyond the connection budget while the others are in use', async () => {
+      const set = new pools.TenantPools({
+        connection: connection(),
+        settings: settings({ maxPools: 10, poolSize: 2, maxConnections: 3 }),
+      });
+      try {
+        const held = await set.acquire(tenant('alpha'));
+        // alpha counts for its whole pool (2); beta's pool (2) would make 4 of 3.
+        await expect(set.verify(tenant('beta'))).rejects.toMatchObject({ reason: 'exhausted' });
+        expect(set.stats().pools).toBe(1);
+
+        await set.release(held);
+        // Idle, alpha can make room, and beta is served.
+        await set.verify(tenant('beta'));
+      } finally {
+        await set.destroy();
+      }
+    });
+
     it('never closes a pool that has a connection out', async () => {
       const set = new pools.TenantPools({ connection: connection(), settings: settings({ maxPools: 1 }) });
       try {

@@ -2,7 +2,15 @@ import { SharedWorkerEvents } from 'src/tenancy/events/shared-worker-events.js';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const noop = () => {};
-const SERVER_EVENTS = ['ConfigUpdate', 'AppRestart', 'HlsSessionRequest', 'HlsSessionEnd'];
+const SERVER_EVENTS = [
+  'ConfigUpdate',
+  'AppRestart',
+  'LibraryCreate',
+  'LibraryUpdate',
+  'LibraryDelete',
+  'HlsSessionRequest',
+  'HlsSessionEnd',
+];
 
 const setup = () => {
   let handler: (channel: string, raw: string) => void = noop;
@@ -77,14 +85,23 @@ describe('SharedWorkerEvents', () => {
     }
   });
 
-  it('sends every other server event to the worker channel, for sibling workers', () => {
-    const { events, bus } = setup();
-    events.serverSend('ConfigUpdate', { oldConfig: {}, newConfig: {} });
-    expect(bus.publish).toHaveBeenCalledWith(
-      'tenant:{alpha}:events:worker',
-      expect.objectContaining({ event: 'ConfigUpdate' }),
-    );
-  });
+  it.each(['ConfigUpdate', 'AppRestart', 'LibraryCreate', 'HlsSessionRequest'] as const)(
+    'does not send %s anywhere: only HLS results leave a worker',
+    (event) => {
+      const { events, bus } = setup();
+      events.serverSend(event, {} as any);
+      expect(bus.publish).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['ConfigUpdate', 'AppRestart', 'LibraryCreate', 'LibraryUpdate', 'LibraryDelete'])(
+    'does not run %s on the word of its channel, even though the process has a handler for it',
+    (event) => {
+      const { receive, dispatch } = setup();
+      receive(message({ event, data: [{}] }));
+      expect(dispatch).not.toHaveBeenCalled();
+    },
+  );
 
   it('dispatches a server event it knows', () => {
     const { receive, dispatch } = setup();

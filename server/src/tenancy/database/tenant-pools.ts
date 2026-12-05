@@ -231,6 +231,11 @@ export class TenantPools {
     if (this.entries.size >= maxPools) {
       throw new TenantDatabaseError('exhausted', 'Too many tenant pools are in use');
     }
+    // Every idle pool is gone and the ones in use still fill the budget: one more would go past
+    // what the database server was sized for, and that would hurt every tenant.
+    if (this.stats().connections + poolSize > maxConnections) {
+      throw new TenantDatabaseError('exhausted', 'Too many tenant database connections are in use');
+    }
   }
 
   private reap() {

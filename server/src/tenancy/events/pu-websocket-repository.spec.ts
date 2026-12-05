@@ -135,7 +135,6 @@ describe('WebsocketRepository and the shared mode flags', () => {
         'tenant:{alpha}:events:api',
         'tenant:{alpha}:events:api',
         'tenant:{alpha}:events:api',
-        'tenant:{alpha}:events:worker',
       ]);
       expect(server.to).not.toHaveBeenCalled();
       expect(server.emit).not.toHaveBeenCalled();

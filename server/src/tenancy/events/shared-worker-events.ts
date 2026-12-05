@@ -2,7 +2,7 @@ import type { ClientEventMap, ServerEvents } from 'src/repositories/websocket.re
 import { clientEventAction } from 'src/tenancy/events/client-events.js';
 import { DropLog, type TenantEventBus } from 'src/tenancy/events/event-bus.js';
 import { isRoomId, parseEventMessage } from 'src/tenancy/events/event-message.js';
-import { isWorkerToApiEvent } from 'src/tenancy/events/server-events.js';
+import { API_TO_WORKER_EVENTS, isWorkerToApiEvent } from 'src/tenancy/events/server-events.js';
 import type { TenantEvents, TenantEventsDeps } from 'src/tenancy/events/tenant-events.js';
 import { tenantEventChannel } from 'src/tenancy/shared-settings.js';
 
@@ -11,8 +11,13 @@ PixelUnion: live events of a tenant's worker, next to a shared API.
 
 A worker has one tenant and no socket clients. What it would tell its clients goes to its own
 tenant's `api` channel, where the API delivers it to that tenant only. The answers to HLS
-requests go there too; every other server event goes to the tenant's `worker` channel, for the
-tenant's other workers. It listens on that channel for what the API and its siblings send.
+requests go there too. It listens on the tenant's `worker` channel and acts on nothing but the
+HLS requests a shared API sends there.
+
+Other server events (config updates, restarts, library changes) do not cross processes in this
+mode at all: a shared API never sends them, and a worker that would run them on the word of
+its channel could be restarted or reconfigured by anything able to publish there. They are
+neither sent nor accepted.
 */
 export class SharedWorkerEvents implements TenantEvents {
   private drops: DropLog;
@@ -49,8 +54,11 @@ export class SharedWorkerEvents implements TenantEvents {
   }
 
   serverSend(event: ServerEvents, ...args: unknown[]) {
-    const to = isWorkerToApiEvent(event) ? 'api' : 'worker';
-    this.bus.publish(this.channel(to), { kind: 'server', event, data: args });
+    if (!isWorkerToApiEvent(event)) {
+      this.deps.logger.debug(`Not sending server event ${event}: it does not leave a worker next to a shared API`);
+      return;
+    }
+    this.bus.publish(this.channel('api'), { kind: 'server', event, data: args });
   }
 
   async close() {
@@ -76,7 +84,12 @@ export class SharedWorkerEvents implements TenantEvents {
     if (message.origin === this.bus.instanceId) {
       return;
     }
-    if (message.kind !== 'server' || message.room !== undefined || !this.serverEvents.includes(message.event)) {
+    if (
+      message.kind !== 'server' ||
+      message.room !== undefined ||
+      !API_TO_WORKER_EVENTS.has(message.event) ||
+      !this.serverEvents.includes(message.event)
+    ) {
       this.drops.drop(`Dropped ${JSON.stringify(message.event)}: not a server event for this process`);
       return;
     }

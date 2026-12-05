@@ -76,15 +76,10 @@ describe('createTenantEvents', () => {
     events!.serverSend('ConfigUpdate', { oldConfig: {}, newConfig: {} } as any);
 
     const sent = publish.mock.calls.map(([channel, raw]) => [channel, JSON.parse(raw)]);
-    expect(sent.map(([channel]) => channel)).toEqual([
-      'tenant:{alpha}:events:api',
-      'tenant:{alpha}:events:api',
-      'tenant:{alpha}:events:worker',
-    ]);
+    expect(sent.map(([channel]) => channel)).toEqual(['tenant:{alpha}:events:api', 'tenant:{alpha}:events:api']);
     expect(sent.map(([, message]) => [message.kind, message.event])).toEqual([
       ['client', 'on_user_delete'],
       ['server', 'HlsSessionEnd'],
-      ['server', 'ConfigUpdate'],
     ]);
 
     await events!.close();
