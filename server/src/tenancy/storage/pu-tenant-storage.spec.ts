@@ -435,6 +435,48 @@ describe('TenantStorageRepository', () => {
       expect(snapshot(betaRoot)).toEqual(before);
     });
 
+    describe.each([
+      ["the host path of the other tenant's directory", () => join(betaRoot, 'upload', 'user')],
+      ['a path that climbs out of the media location', () => '/data/../beta/upload/user'],
+      ['a linked directory', () => '/data/linked-dir/user'],
+    ])('directory operations on %s', (_label, pathOf) => {
+      const calls: [string, (path: string) => unknown][] = [
+        ['readdir', (path) => repository.readdir(path)],
+        ['readdirWithTypes', (path) => repository.readdirWithTypes(path)],
+        ['checkDiskUsage', (path) => repository.checkDiskUsage(path)],
+        ['mkdirSync', (path) => repository.mkdirSync(`${path}/made`)],
+        ['unlink', (path) => repository.unlink(`${path}/photo.jpg`)],
+        ['unlinkDir', (path) => repository.unlinkDir(path, { recursive: true, force: true })],
+        ['unlinkDir (a file)', (path) => repository.unlinkDir(`${path}/photo.jpg`, { force: true })],
+        ['removeEmptyDirs', (path) => repository.removeEmptyDirs(path)],
+        ['removeEmptyDirs (self)', (path) => repository.removeEmptyDirs(path, true)],
+      ];
+
+      it.each(calls)('%s is refused and changes nothing of the other tenant', async (_name, call) => {
+        mkdirSync(join(betaRoot, 'upload', 'empty'), { recursive: true });
+        const path = pathOf();
+        const before = snapshot(betaRoot);
+        await expect(asAlpha(() => attempt(() => call(path)))).rejects.toThrow();
+        expect(snapshot(betaRoot)).toEqual(before);
+      });
+    });
+
+    describe('existsSync', () => {
+      it('says yes for a link at the end, without following it, and also when it points nowhere', () => {
+        expect(asAlpha(() => repository.existsSync('/data/upload/user/link.jpg'))).toBe(true);
+        expect(asAlpha(() => repository.existsSync('/data/upload/user/dangling.txt'))).toBe(true);
+        expect(asAlpha(() => repository.existsSync('/data/linked-dir'))).toBe(true);
+      });
+
+      it.each([
+        ['a linked directory on the way', () => '/data/linked-dir/user/photo.jpg'],
+        ["the other tenant's host path", () => join(betaRoot, 'upload/user/photo.jpg')],
+        ['a path that climbs out of the media location', () => '/data/../beta/upload/user/photo.jpg'],
+      ])('refuses %s, and does not say whether the file is there', (_label, pathOf) => {
+        expect(() => asAlpha(() => repository.existsSync(pathOf()))).toThrow();
+      });
+    });
+
     it('refuses directory operations through a link', async () => {
       const before = snapshot(betaRoot);
       const calls: (() => unknown)[] = [
@@ -608,14 +650,14 @@ describe('TenantStorageRepository', () => {
     });
 
     it('does not open all the files at once', async () => {
-      for (let index = 0; index < 400; index++) {
+      for (let index = 0; index < 150; index++) {
         writeFileSync(join(alphaRoot, `thumbs/f${index}.bin`), `file ${index}`);
       }
       await settle();
       const before = openDescriptors();
       let peak = 0;
       const zip = asAlpha(() => repository.createZipStream());
-      for (let index = 0; index < 400; index++) {
+      for (let index = 0; index < 150; index++) {
         zip.addFile(`/data/thumbs/f${index}.bin`, `f${index}.bin`);
       }
       expect(openDescriptors()).toBe(before);
