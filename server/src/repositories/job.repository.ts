@@ -9,7 +9,9 @@ import { ImmichWorker, JobName, JobStatus, MetadataKey, QueueCleanType, QueueJob
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { TenantQueues, createTenantQueues } from 'src/tenancy/queue/tenant-queues.js';
 import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { currentTenant } from 'src/tenancy/tenant-context.js';
 import type { JobCounts, JobItem, JobOf } from 'src/types.js';
 import { ImmichStartupError, getKeyByValue, getMethodNames } from 'src/utils/misc.js';
 
@@ -28,6 +30,8 @@ export class JobRepository {
   private handlers: Partial<Record<JobName, JobMapItem>> = {};
   private workerWatcher?: ReturnType<typeof setInterval>;
   private microservicesPresent = true;
+  // PixelUnion: a shared API has no Nest-registered queues; they are per tenant, on one connection.
+  private tenantQueues?: TenantQueues;
 
   constructor(
     private moduleRef: ModuleRef,
@@ -36,6 +40,12 @@ export class JobRepository {
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(JobRepository.name);
+    this.tenantQueues = isSharedApi() ? this.createTenantQueues() : undefined;
+  }
+
+  private createTenantQueues() {
+    const { redis, bull } = this.configRepository.getEnv();
+    return createTenantQueues({ redis, defaultJobOptions: bull.config.defaultJobOptions ?? {} });
   }
 
   setup(services: (new (...args: any[]) => unknown)[]) {
@@ -109,13 +119,14 @@ export class JobRepository {
     this.workerWatcher ??= setInterval(() => void this.checkWorkers(), WORKER_WATCH_INTERVAL_MS);
   }
 
-  teardown() {
-    if (!this.workerWatcher) {
-      return;
+  async teardown() {
+    if (this.workerWatcher) {
+      clearInterval(this.workerWatcher);
+      this.workerWatcher = undefined;
     }
 
-    clearInterval(this.workerWatcher);
-    this.workerWatcher = undefined;
+    // PixelUnion: close the tenant queues and the connection they share.
+    await this.tenantQueues?.close();
   }
 
   private async checkWorkers() {
@@ -294,6 +305,11 @@ export class JobRepository {
   }
 
   private getQueue(queue: QueueName): Queue {
+    // PixelUnion: in a shared API the queue is the current tenant's; no tenant in context is an error.
+    if (this.tenantQueues) {
+      return this.tenantQueues.get(currentTenant('a job queue'), queue);
+    }
+
     return this.moduleRef.get<Queue>(getQueueToken(queue), { strict: false });
   }
 
