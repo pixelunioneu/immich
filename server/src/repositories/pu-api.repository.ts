@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { readFile } from 'node:fs/promises';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { currentTenant } from 'src/tenancy/tenant-context.js';
 
 @Injectable()
 export class PuApiRepository {
@@ -15,7 +17,10 @@ export class PuApiRepository {
   }
 
   async syncTenantUsers(): Promise<void> {
-    const { puApiHost, puTenantName } = this.configRepository.getEnv();
+    const env = this.configRepository.getEnv();
+    const { puApiHost } = env;
+    // PixelUnion: a shared API has no tenant of its own; the sync is for the tenant in context.
+    const puTenantName = isSharedApi() ? currentTenant('the platform user sync').name : env.puTenantName;
     if (!puApiHost || !puTenantName) {
       this.logger.debug('Skipping PU API tenant sync, PU_API_HOST or PU_TENANT_NAME is not configured');
       return;

@@ -5,6 +5,9 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { OAuthRepository } from 'src/repositories/oauth.repository.js';
 import { PixelUnionSessionTokenRepository } from 'src/repositories/pixelunion-session-token.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { tenantSecrets } from 'src/tenancy/secrets/tenant-secrets.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { currentTenant } from 'src/tenancy/tenant-context.js';
 import { getConfig } from 'src/utils/config.js';
 
 export type OidcTokenResult = { accessToken: string; reauth?: never } | { reauth: true; accessToken?: never };
@@ -15,6 +18,9 @@ type OidcTokenAuditEvent =
   | 'oidc_token_refresh_failed'
   | 'oidc_token_revoke'
   | 'oidc_token_revoke_failed';
+
+/** Name of the per-tenant secret that holds the token encryption key on a shared API. */
+export const TOKEN_ENCRYPTION_KEY_SECRET = 'token-encryption-key';
 
 @Injectable()
 export class PixelUnionAuthService {
@@ -33,16 +39,19 @@ export class PixelUnionAuthService {
     return { configRepo: this.configRepository, metadataRepo: this.systemMetadataRepository, logger: this.logger };
   }
 
-  private getEncryptionKey(): Buffer {
-    const hex = process.env.IMMICH_KEYCLOAK_TOKEN_ENCRYPTION_KEY;
+  private async getEncryptionKey(): Promise<Buffer> {
+    // On a shared API the key is the tenant's own, from the secret store; there is no process-wide key.
+    const hex = isSharedApi()
+      ? await tenantSecrets().get(currentTenant('the token encryption key').name, TOKEN_ENCRYPTION_KEY_SECRET)
+      : process.env.IMMICH_KEYCLOAK_TOKEN_ENCRYPTION_KEY;
     if (!hex || hex.length !== 64) {
       throw new Error('IMMICH_KEYCLOAK_TOKEN_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)');
     }
     return Buffer.from(hex, 'hex');
   }
 
-  private decryptRefreshToken(encrypted: Buffer): string {
-    return this.cryptoRepository.decryptAesGcm(encrypted, this.getEncryptionKey());
+  private async decryptRefreshToken(encrypted: Buffer): Promise<string> {
+    return this.cryptoRepository.decryptAesGcm(encrypted, await this.getEncryptionKey());
   }
 
   private audit(
@@ -55,7 +64,7 @@ export class PixelUnionAuthService {
   }
 
   async storeRefreshToken(sessionId: string, refreshToken: string, userId: string): Promise<void> {
-    const encrypted = this.cryptoRepository.encryptAesGcm(refreshToken, this.getEncryptionKey());
+    const encrypted = this.cryptoRepository.encryptAesGcm(refreshToken, await this.getEncryptionKey());
     await this.tokenRepository.upsert(sessionId, encrypted);
     this.audit('oidc_token_store', userId, sessionId);
   }
@@ -76,7 +85,7 @@ export class PixelUnionAuthService {
     }
 
     try {
-      const refreshToken = this.decryptRefreshToken(row.keycloakRefreshToken);
+      const refreshToken = await this.decryptRefreshToken(row.keycloakRefreshToken);
       await this.oauthRepository.revokeToken(oauth, refreshToken);
       this.audit('oidc_token_revoke', userId, sessionId);
     } catch (error) {
@@ -98,7 +107,7 @@ export class PixelUnionAuthService {
 
     let refreshToken: string;
     try {
-      refreshToken = this.decryptRefreshToken(row.keycloakRefreshToken);
+      refreshToken = await this.decryptRefreshToken(row.keycloakRefreshToken);
     } catch {
       await this.tokenRepository.delete(sessionId);
       this.audit('oidc_token_refresh_failed', userId, sessionId, { reason: 'decrypt_failed' });
@@ -109,7 +118,7 @@ export class PixelUnionAuthService {
       const { accessToken, newRefreshToken } = await this.oauthRepository.refreshAccessToken(oauth, refreshToken);
 
       if (newRefreshToken) {
-        const encrypted = this.cryptoRepository.encryptAesGcm(newRefreshToken, this.getEncryptionKey());
+        const encrypted = this.cryptoRepository.encryptAesGcm(newRefreshToken, await this.getEncryptionKey());
         await this.tokenRepository.upsert(sessionId, encrypted);
       }
 
