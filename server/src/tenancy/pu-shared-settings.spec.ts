@@ -1,4 +1,12 @@
-import { fillTemplate, parseSharedSettings, tenantKeyPrefix } from 'src/tenancy/shared-settings.js';
+import {
+  apiEventChannelPattern,
+  fillTemplate,
+  parseSharedSettings,
+  tenantEventChannel,
+  tenantFromEventChannel,
+  tenantKeyPrefix,
+  tenantQueuePrefix,
+} from 'src/tenancy/shared-settings.js';
 import { tenantFromHost } from 'src/tenancy/tenant.js';
 
 const api = {
@@ -143,5 +151,33 @@ describe('tenantFromHost', () => {
     `${'a'.repeat(64)}.example.test`,
   ])('refuses %j', (host) => {
     expect(tenantFromHost(host, 'example.test')).toBeNull();
+  });
+});
+
+describe('tenant queue prefix and event channels', () => {
+  it('keeps queues and channels under the tenant key prefix', () => {
+    expect(tenantQueuePrefix('tenant', 'alpha')).toBe('tenant:{alpha}:bull');
+    expect(tenantEventChannel('tenant', 'alpha', 'api')).toBe('tenant:{alpha}:events:api');
+    expect(tenantEventChannel('tenant', 'alpha', 'worker')).toBe('tenant:{alpha}:events:worker');
+    expect(apiEventChannelPattern('tenant')).toBe('tenant:{*}:events:api');
+  });
+
+  it('takes the tenant from a channel name only when it is exactly one tenant channel', () => {
+    expect(tenantFromEventChannel('tenant', 'tenant:{alpha}:events:api', 'api')).toBe('alpha');
+    expect(tenantFromEventChannel('tenant', 'tenant:{alpha}:events:worker', 'worker')).toBe('alpha');
+    for (const channel of [
+      'tenant:{alpha}:events:worker',
+      'tenant:{alpha}:events:api:extra',
+      'tenant:{alpha}:bull:events:api',
+      'tenant:{alpha}:x}:events:api',
+      'tenant:{}:events:api',
+      'tenant:{Alpha}:events:api',
+      'tenant:{alpha.beta}:events:api',
+      'other:{alpha}:events:api',
+      'xtenant:{alpha}:events:api',
+      'tenant:alpha:events:api',
+    ]) {
+      expect(tenantFromEventChannel('tenant', channel, 'api'), channel).toBeNull();
+    }
   });
 });

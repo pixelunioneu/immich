@@ -22,7 +22,7 @@ import {
   LogLevel,
   QueueName,
 } from 'src/enum.js';
-import { SharedSettings, parseSharedSettings } from 'src/tenancy/shared-settings.js';
+import { SharedSettings, parseSharedSettings, tenantQueuePrefix } from 'src/tenancy/shared-settings.js';
 import { copyRequestTenantToContext } from 'src/tenancy/tenant-context.js';
 import type { VectorExtension } from 'src/types.js';
 
@@ -300,6 +300,8 @@ const getEnv = (): EnvData => {
     }
   }
 
+  const puShared = parseSharedSettings(dto, { workers });
+
   return {
     host: dto.IMMICH_HOST,
     port: dto.IMMICH_PORT || 2283,
@@ -326,7 +328,8 @@ const getEnv = (): EnvData => {
 
     bull: {
       config: {
-        prefix: 'immich_bull',
+        // PixelUnion: a tenant's worker next to a shared API keeps its queues under the tenant's prefix.
+        prefix: puShared.worker ? tenantQueuePrefix(puShared.keyPrefix, puShared.worker.tenant) : 'immich_bull',
         connection: { ...redisConfig },
         defaultJobOptions: {
           attempts: 1,
@@ -429,7 +432,7 @@ const getEnv = (): EnvData => {
     puTenantName: dto.PU_TENANT_NAME || null,
     puServiceAccountTokenPath:
       dto.PU_SERVICE_ACCOUNT_TOKEN_PATH || '/var/run/secrets/kubernetes.io/serviceaccount/token',
-    puShared: parseSharedSettings(dto, { workers }),
+    puShared,
   };
 };
 

@@ -150,6 +150,34 @@ export const tenantKeyPrefix = (keyPrefix: string, tenant: string) => {
   return `${keyPrefix}:{${tenant}}`;
 };
 
+/** BullMQ prefix of one tenant's queues: `tenant:{alpha}:bull`. The API and the tenant's worker must agree on it. */
+export const tenantQueuePrefix = (keyPrefix: string, tenant: string) => `${tenantKeyPrefix(keyPrefix, tenant)}:bull`;
+
+/**
+Two channels per tenant on the shared Valkey. `api` carries what the tenant's worker (and other
+API replicas) tell the API; `worker` carries what the API tells the tenant's worker. Whoever can
+publish on a tenant's channel can only reach that tenant: the receiver takes the tenant from the
+channel name, never from the message.
+*/
+export type TenantEventDirection = 'api' | 'worker';
+
+export const tenantEventChannel = (keyPrefix: string, tenant: string, to: TenantEventDirection) =>
+  `${tenantKeyPrefix(keyPrefix, tenant)}:events:${to}`;
+
+/** Pattern for PSUBSCRIBE that matches every tenant's `api` channel. Parse matches with `tenantFromEventChannel`. */
+export const apiEventChannelPattern = (keyPrefix: string) => `${keyPrefix}:{*}:events:api`;
+
+/** The tenant a channel belongs to, or null when the name is not exactly one tenant's channel for that direction. */
+export const tenantFromEventChannel = (keyPrefix: string, channel: string, to: TenantEventDirection): string | null => {
+  const head = `${keyPrefix}:{`;
+  const tail = `}:events:${to}`;
+  if (!channel.startsWith(head) || !channel.endsWith(tail)) {
+    return null;
+  }
+  const tenant = channel.slice(head.length, channel.length - tail.length);
+  return isTenantName(tenant) ? tenant : null;
+};
+
 export const parseSharedSettings = (dto: SharedSettingsInput, { workers }: { workers: string[] }): SharedSettings => {
   const isApi = dto.PU_SHARED_API ?? false;
   const isWorker = dto.PU_SHARED_WORKER ?? false;
