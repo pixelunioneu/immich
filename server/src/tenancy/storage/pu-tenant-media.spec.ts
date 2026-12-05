@@ -7,11 +7,11 @@ import { THUMBNAIL_DECODING_TIER } from 'src/constants.js';
 import { Colorspace, ImageFormat } from 'src/enum.js';
 import type { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MediaRepository } from 'src/repositories/media.repository.js';
-import { membersOf, notOverridden } from 'src/tenancy/storage/pu-test-members.js';
 import { TenantMediaRepository } from 'src/tenancy/storage/tenant-media.repository.js';
 import { NoTenantContextError, runAsTenant } from 'src/tenancy/tenant-context.js';
 import type { Tenant } from 'src/tenancy/tenant.js';
 import type { GenerateThumbnailOptions } from 'src/types.js';
+import { membersOf, notOverridden } from 'test/pu-class-members.js';
 
 /**
 PixelUnion: what the API does with images on a shared host is the profile image: read the

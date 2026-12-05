@@ -11,6 +11,7 @@ import {
   randomUUID,
 } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 
 @Injectable()
 export class CryptoRepository {
@@ -54,6 +55,11 @@ export class CryptoRepository {
   }
 
   hashFile(filepath: string | Buffer): Promise<Buffer> {
+    // PixelUnion: this opens a path on the host. On a shared API a stored path is not a host path, and only jobs
+    // of a tenant's worker hash files.
+    if (isSharedApi()) {
+      return Promise.reject(new Error('hashFile is not available on a shared API: only a worker reads the host'));
+    }
     return new Promise<Buffer>((resolve, reject) => {
       const hash = createHash('sha1');
       const stream = createReadStream(filepath);

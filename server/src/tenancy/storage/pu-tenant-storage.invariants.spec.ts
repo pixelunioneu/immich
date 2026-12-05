@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
-import { membersOf, notOverridden } from 'src/tenancy/storage/pu-test-members.js';
 import { TenantStorageRepository } from 'src/tenancy/storage/tenant-storage.repository.js';
+import { membersOf, notOverridden } from 'test/pu-class-members.js';
 
 /**
 PixelUnion: the storage repository of a shared API replaces every method of the original.

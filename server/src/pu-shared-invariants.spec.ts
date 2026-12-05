@@ -142,7 +142,7 @@ describe('PixelUnion shared mode invariants', () => {
         'src/app.common.ts': 'static web files of the process',
         'src/constants.ts': 'build metadata of the process',
         'src/repositories/config.repository.ts': 'files of the process (build info, resource paths)',
-        'src/repositories/crypto.repository.ts': 'hashFile is used by jobs only',
+        'src/repositories/crypto.repository.ts': 'hashFile is used by jobs only, and refuses on a shared API',
         'src/repositories/database.repository.ts': 'the migrations folder of the build',
         'src/repositories/machine-learning.repository.ts': 'reads images to send them for inference, jobs only',
         'src/repositories/map.repository.ts': 'geodata files of the process',
@@ -266,6 +266,7 @@ describe('PixelUnion shared mode invariants', () => {
       ['src/repositories/database.repository.ts', 'perTenant('],
       ['src/services/queue.service.ts', 'isSharedWorker()'],
       ['src/services/pixelunion-auth.service.ts', 'tenantSecrets()'],
+      ['src/repositories/crypto.repository.ts', 'hashFile is not available on a shared API'],
     ])('%s still has %s', (file, needle) => {
       expect(read(file)).toContain(needle);
     });
