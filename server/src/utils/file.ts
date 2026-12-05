@@ -7,7 +7,6 @@ import { CacheControl } from 'src/enum.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { isSharedApi } from 'src/tenancy/shared-mode.js';
-import { containedFs } from 'src/tenancy/storage/shared-contained-fs.js';
 import { currentTenant } from 'src/tenancy/tenant-context.js';
 import { onRouteError } from 'src/utils/logger.js';
 
@@ -59,12 +58,15 @@ export const sendFile = async (
 
   // PixelUnion: on a shared API the file is opened through ContainedFs and sent from that descriptor.
   let handle: FileHandle | undefined;
+  let containedFs: typeof import('src/tenancy/storage/shared-contained-fs.js').containedFs | undefined;
 
   try {
     const file = await handler();
 
     if (isSharedApi()) {
       // A stored path is not a host path, and a link in the tenant's directory must not be followed.
+      // Loaded here and not at the top: this module is imported everywhere, the file access only on a shared API.
+      ({ containedFs } = await import('src/tenancy/storage/shared-contained-fs.js'));
       handle = await containedFs.open(currentTenant('sending a file'), file.path, constants.O_RDONLY);
     } else {
       await access(file.path, constants.R_OK);
@@ -82,7 +84,7 @@ export const sendFile = async (
     }
 
     // PixelUnion: from the descriptor, so range requests, ETag and conditional requests work as before.
-    return await _sendFile(handle ? containedFs.fdPath(handle.fd) : file.path, { dotfiles: 'allow' });
+    return await _sendFile(handle && containedFs ? containedFs.fdPath(handle.fd) : file.path, { dotfiles: 'allow' });
   } catch (error: Error | any) {
     const { canWrite } = onRouteError(undefined, res, error, logger);
     if (canWrite) {
