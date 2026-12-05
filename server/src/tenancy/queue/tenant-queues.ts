@@ -27,6 +27,7 @@ one (`drain` and `clean` make several round trips), and a queue closed under it 
 */
 
 const DEFAULT_CLOSE_DELAY_MS = 30_000;
+const DEFAULT_ERROR_INTERVAL_MS = 10_000;
 
 export interface TenantQueuesOptions {
   redis: RedisOptions;
@@ -35,6 +36,12 @@ export interface TenantQueuesOptions {
   defaultJobOptions: DefaultJobOptions;
   /** How long an evicted tenant's queues stay open before they are closed. */
   closeDelayMs?: number;
+  /**
+  Told about connection trouble, at most once per `errorIntervalMs`. Every queue hears every
+  error of the one connection, so without this an outage would be reported once per queue.
+  */
+  onError?: (error: Error, suppressed: number) => void;
+  errorIntervalMs?: number;
   /** Test seam: builds the one connection. */
   createConnection?: (options: RedisOptions) => Redis;
   /** Test seam: builds a Queue. */
@@ -47,6 +54,8 @@ export class TenantQueues {
   private pendingClose = new Set<{ queues: Queue[]; timer: NodeJS.Timeout }>();
   private connection?: Redis;
   private closed = false;
+  private lastErrorAt = 0;
+  private suppressedErrors = 0;
 
   constructor(private options: TenantQueuesOptions) {}
 
@@ -77,6 +86,8 @@ export class TenantQueues {
         defaultJobOptions: this.options.defaultJobOptions,
       };
       queue = this.options.createQueue ? this.options.createQueue(name, options) : new Queue(name, options);
+      // Without a listener BullMQ prints the error itself, once per queue.
+      queue.on('error', this.onQueueError);
       queues.set(name, queue);
     }
     return queue;
@@ -104,6 +115,18 @@ export class TenantQueues {
     this.connection = undefined;
     await connection?.quit().catch(() => connection.disconnect());
   }
+
+  private onQueueError = (error: Error) => {
+    const now = Date.now();
+    if (now - this.lastErrorAt < (this.options.errorIntervalMs ?? DEFAULT_ERROR_INTERVAL_MS)) {
+      this.suppressedErrors++;
+      return;
+    }
+    const suppressed = this.suppressedErrors;
+    this.lastErrorAt = now;
+    this.suppressedErrors = 0;
+    this.options.onError?.(error, suppressed);
+  };
 
   private connect(): Redis {
     if (!this.connection) {
@@ -152,7 +175,11 @@ export class TenantQueues {
 }
 
 /** The queues of a shared API process, from the validated settings. */
-export const createTenantQueues = (options: { redis: RedisOptions; defaultJobOptions: DefaultJobOptions }) =>
+export const createTenantQueues = (options: {
+  redis: RedisOptions;
+  defaultJobOptions: DefaultJobOptions;
+  onError?: (error: Error, suppressed: number) => void;
+}) =>
   new TenantQueues({
     ...options,
     keyPrefix: sharedSettings().keyPrefix,

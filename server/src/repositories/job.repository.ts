@@ -45,7 +45,12 @@ export class JobRepository {
 
   private createTenantQueues() {
     const { redis, bull } = this.configRepository.getEnv();
-    return createTenantQueues({ redis, defaultJobOptions: bull.config.defaultJobOptions ?? {} });
+    return createTenantQueues({
+      redis,
+      defaultJobOptions: bull.config.defaultJobOptions ?? {},
+      onError: (error, suppressed) =>
+        this.logger.error(`Job queue connection error: ${error.message} (${suppressed} more not shown)`),
+    });
   }
 
   setup(services: (new (...args: any[]) => unknown)[]) {

@@ -6,7 +6,13 @@ import type { Tenant } from 'src/tenancy/tenant.js';
 
 const tenant = (name: string) => ({ name }) as Tenant;
 
-type Fake = { name: string; opts: QueueOptions; close: ReturnType<typeof vi.fn> };
+type Fake = {
+  name: string;
+  opts: QueueOptions;
+  close: ReturnType<typeof vi.fn>;
+  on: ReturnType<typeof vi.fn>;
+  fail: (error: Error) => void;
+};
 
 const setup = (options: Partial<TenantQueuesOptions> = {}) => {
   const created: Fake[] = [];
@@ -19,7 +25,20 @@ const setup = (options: Partial<TenantQueuesOptions> = {}) => {
     defaultJobOptions,
     createConnection: () => connection,
     createQueue: (name, opts) => {
-      const fake: Fake = { name, opts, close: vi.fn().mockResolvedValue(void 0) };
+      const listeners: Array<(error: Error) => void> = [];
+      const fake: Fake = {
+        name,
+        opts,
+        close: vi.fn().mockResolvedValue(void 0),
+        on: vi.fn((_event: string, listener: (error: Error) => void) => {
+          listeners.push(listener);
+        }),
+        fail: (error) => {
+          for (const listener of listeners) {
+            listener(error);
+          }
+        },
+      };
       created.push(fake);
       return fake as unknown as Queue;
     },
@@ -158,5 +177,23 @@ describe(TenantQueues.name, () => {
       await queues.close();
       expect(createConnection).not.toHaveBeenCalled();
     });
+  });
+
+  it('reports an error of the shared connection once, not once per queue', () => {
+    const onError = vi.fn();
+    const { queues, created } = setup({ onError, errorIntervalMs: 60_000 });
+    for (const name of [QueueName.BackgroundTask, QueueName.ThumbnailGeneration, QueueName.Search]) {
+      queues.get(tenant('alpha'), name);
+      queues.get(tenant('beta'), name);
+    }
+
+    const error = new Error('connection lost');
+    for (const fake of created) {
+      fake.fail(error);
+    }
+
+    expect(created).toHaveLength(6);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(error, 0);
   });
 });

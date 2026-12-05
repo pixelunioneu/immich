@@ -91,7 +91,8 @@ export class QueueService extends BaseService {
 
   @OnEvent({ name: 'AppShutdown' })
   onShutdown() {
-    this.jobRepository.teardown();
+    // PixelUnion: teardown closes connections on a shared API; wait for it.
+    return this.jobRepository.teardown();
   }
 
   private updateConcurrency(config: SystemConfig) {
