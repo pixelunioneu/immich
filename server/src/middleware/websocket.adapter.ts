@@ -4,6 +4,7 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
 import { ServerOptions } from 'socket.io';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 
 export class WebSocketAdapter extends IoAdapter {
   constructor(private app: INestApplicationContext) {
@@ -13,6 +14,11 @@ export class WebSocketAdapter extends IoAdapter {
   createIOServer(port: number, options?: ServerOptions): any {
     const { redis } = this.app.get(ConfigRepository).getEnv();
     const server = super.createIOServer(port, options);
+    // PixelUnion: the Redis adapter joins every process on one Valkey into a single cluster,
+    // in which any member can fire server events in any other. A shared API stays out of it.
+    if (isSharedApi()) {
+      return server;
+    }
     const pubClient = new Redis(redis);
     const subClient = pubClient.duplicate();
     const isImmichSocket = !options?.path || options.path === '/api/socket.io';

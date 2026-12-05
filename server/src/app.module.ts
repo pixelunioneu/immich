@@ -7,7 +7,7 @@ import { KyselyModule } from 'nestjs-kysely';
 import { OpenTelemetryModule } from 'nestjs-otel';
 import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
 import { commandsAndQuestions } from 'src/commands/index.js';
-import { IWorker } from 'src/constants.js';
+import { IWorker, serverVersion } from 'src/constants.js';
 import { controllers } from 'src/controllers/index.js';
 import { ImmichWorker } from 'src/enum.js';
 import { MaintenanceAuthGuard } from 'src/maintenance/maintenance-auth.guard.js';
@@ -38,7 +38,9 @@ import { CliService } from 'src/services/cli.service.js';
 import { DatabaseBackupService } from 'src/services/database-backup.service.js';
 import { services } from 'src/services/index.js';
 import { QueueService } from 'src/services/queue.service.js';
-import { getKyselyConfig } from 'src/utils/database.js';
+import { createSharedApi } from 'src/tenancy/shared-api.js';
+import { getSharedTemplateConfig } from 'src/utils/config.js';
+import { getKyselyConfig, logKyselyEvent, onPostgresNotice } from 'src/utils/database.js';
 import { configureUserAgent } from 'src/utils/fetch.js';
 
 const common = [...repositories, ...services, GlobalExceptionFilter];
@@ -60,7 +62,17 @@ const apiMiddleware = [
 ];
 
 const configRepository = new ConfigRepository();
-const { bull, cls, database, otel } = configRepository.getEnv();
+const env = configRepository.getEnv();
+const { bull, cls, database, otel } = env;
+
+// PixelUnion: null unless PU_SHARED_API is set. In shared mode the process has no tenant of
+// its own, so there is no single database to connect to and no single set of queues.
+export const sharedApi = createSharedApi({
+  env,
+  serverVersion: serverVersion.toString(),
+  log: logKyselyEvent,
+  onNotice: onPostgresNotice,
+});
 
 // PixelUnion: upstream v3.4 mounts the FUTO Backups module (restic, own routes and socket)
 // in ApiModule and MaintenanceModule here. It must not be available on this server, so it is
@@ -68,11 +80,11 @@ const { bull, cls, database, otel } = configRepository.getEnv();
 
 const commonImports = [
   ClsModule.forRoot(cls.config),
-  KyselyModule.forRoot(getKyselyConfig(database.config)),
+  KyselyModule.forRoot(sharedApi ? sharedApi.kyselyConfig : getKyselyConfig(database.config)),
   OpenTelemetryModule.forRoot(otel),
 ];
 
-const bullImports = [BullModule.forRoot(bull.config), BullModule.registerQueue(...bull.queues)];
+const bullImports = sharedApi ? [] : [BullModule.forRoot(bull.config), BullModule.registerQueue(...bull.queues)];
 
 // eslint-disable-next-line unicorn/no-top-level-side-effects
 configureUserAgent();
@@ -80,12 +92,14 @@ configureUserAgent();
 export class BaseModule implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(IWorker) private worker: ImmichWorker,
-    logger: LoggingRepository,
+    private logger: LoggingRepository,
     private authService: AuthService,
     private eventRepository: EventRepository,
     private queueService: QueueService,
     private telemetryRepository: TelemetryRepository,
     private websocketRepository: WebsocketRepository,
+    private systemMetadataRepository: SystemMetadataRepository,
+    private configRepository: ConfigRepository,
   ) {
     logger.setAppName(this.worker);
   }
@@ -105,6 +119,19 @@ export class BaseModule implements OnModuleInit, OnModuleDestroy {
 
     this.eventRepository.setup({ services });
     await this.eventRepository.emit('AppBootstrap');
+
+    // PixelUnion: a shared API announces the config template instead of one tenant's config.
+    // Only the process-level handlers listen (see src/tenancy/event-policy.ts).
+    if (!sharedApi) {
+      return;
+    }
+
+    const newConfig = await getSharedTemplateConfig({
+      configRepo: this.configRepository,
+      metadataRepo: this.systemMetadataRepository,
+      logger: this.logger,
+    });
+    await this.eventRepository.emit('ConfigInit', { newConfig });
   }
 
   async onModuleDestroy() {
@@ -116,7 +143,12 @@ export class BaseModule implements OnModuleInit, OnModuleDestroy {
 @Module({
   imports: [...bullImports, ...commonImports, ScheduleModule.forRoot()],
   controllers: [...controllers],
-  providers: [...common, ...apiMiddleware, { provide: IWorker, useValue: ImmichWorker.Api }],
+  providers: [
+    ...common,
+    ...apiMiddleware,
+    { provide: IWorker, useValue: ImmichWorker.Api },
+    ...(sharedApi?.providers ?? []),
+  ],
   exports: [AuthService, WebsocketRepository],
 })
 export class ApiModule extends BaseModule {}

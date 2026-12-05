@@ -12,6 +12,8 @@ import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { bootstrapTelemetry } from 'src/repositories/telemetry.repository.js';
 import { ApiService } from 'src/services/api.service.js';
+import { TenantRegistry } from 'src/tenancy/tenant-registry.js';
+import { tenantMiddleware } from 'src/tenancy/tenant.middleware.js';
 import { useSwagger } from 'src/utils/misc.js';
 
 export function configureTelemetry() {
@@ -38,7 +40,7 @@ export async function configureExpress(
   },
 ) {
   const configRepository = app.get(ConfigRepository);
-  const { environment, host, port, helmet, resourcePaths, network } = configRepository.getEnv();
+  const { environment, host, port, helmet, resourcePaths, network, puShared } = configRepository.getEnv();
 
   const logger = await app.resolve(LoggingRepository);
   logger.setContext('Bootstrap');
@@ -46,6 +48,20 @@ export async function configureExpress(
 
   app.set('trust proxy', ['loopback', ...network.trustedProxies]);
   app.set('etag', 'strong');
+
+  // PixelUnion: on a shared API this comes before everything else, so nothing below it runs
+  // without a tenant. See src/tenancy/tenant.middleware.ts.
+  if (puShared.api) {
+    app.use(
+      tenantMiddleware({
+        baseDomain: puShared.api.baseDomain,
+        registry: app.get(TenantRegistry),
+        onRefused: ({ tenant, status, reason }) =>
+          logger.debug(`Refused request (tenant=${tenant ?? '-'}, status=${status}, reason=${reason})`),
+      }),
+    );
+    logger.log('Initialized shared mode: tenants are resolved from the Host header');
+  }
 
   if (helmet.config) {
     app.use(helmetMiddleware(helmet.config));

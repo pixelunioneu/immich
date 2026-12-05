@@ -1,0 +1,174 @@
+import { realpath, stat } from 'node:fs/promises';
+import { SharedApiSettings, fillTemplate, isTenantName, tenantKeyPrefix } from 'src/tenancy/shared-settings.js';
+import { runAsTenant } from 'src/tenancy/tenant-context.js';
+import type { TenantDirectory } from 'src/tenancy/tenant-directory.js';
+import type { Tenant, TenantRecord } from 'src/tenancy/tenant.js';
+
+/**
+PixelUnion: decides whether this process serves a tenant, and prepares it.
+
+A single-tenant server does its checks once, at boot: is the database there, is the storage
+mounted, is the schema the one this code expects. A shared server has no tenant at boot, so
+the same questions are asked per tenant, the first time a request for it arrives. That is
+activation. A tenant that fails any check is refused; it is never served half-checked.
+*/
+
+export class TenantRefusedError extends Error {
+  constructor(
+    /** HTTP status the refusal maps to. */
+    public status: 404 | 421 | 503,
+    /** Short and stable, for logs. Never sent to the client. */
+    public reason: string,
+    options?: ErrorOptions,
+  ) {
+    super(`Tenant refused: ${reason}`, options);
+    this.name = 'TenantRefusedError';
+  }
+}
+
+/** A check that must pass before a tenant is served. Runs inside the tenant's context. */
+export interface ActivationCheck {
+  name: string;
+  run(tenant: Tenant): Promise<void>;
+}
+
+export interface TenantRegistryOptions {
+  settings: SharedApiSettings;
+  keyPrefix: string;
+  /** The version of this server build; a tenant on another version is refused. */
+  serverVersion: string;
+  directory: TenantDirectory;
+  /** How long a refusal is remembered, so a broken tenant is not re-checked on every request. */
+  refusalTtlMs?: number;
+  /** Test seam for the storage checks. */
+  fs?: { realpath: (path: string) => Promise<string>; isDirectory: (path: string) => Promise<boolean> };
+}
+
+type Entry = { record: TenantRecord; tenant: Promise<Tenant>; refusedUntil?: number };
+
+const defaultFs = {
+  realpath: (path: string) => realpath(path),
+  isDirectory: async (path: string) => {
+    const stats = await stat(path);
+    return stats.isDirectory();
+  },
+};
+
+export class TenantRegistry {
+  private entries = new Map<string, Entry>();
+  private checks: ActivationCheck[] = [];
+
+  constructor(private options: TenantRegistryOptions) {}
+
+  addCheck(check: ActivationCheck) {
+    this.checks.push(check);
+  }
+
+  /**
+  The tenant for a validated name, activated. Throws {@link TenantRefusedError} for a tenant
+  this process does not serve, for whatever reason.
+  */
+  async resolve(name: string): Promise<Tenant> {
+    if (!isTenantName(name)) {
+      throw new TenantRefusedError(404, 'invalid_name');
+    }
+
+    // Read on every request: a tenant that was suspended or moved a moment ago is refused
+    // now, not when some cache expires.
+    const record = await this.options.directory.get(name);
+    if (!record) {
+      this.entries.delete(name);
+      throw new TenantRefusedError(404, 'unknown');
+    }
+
+    const existing = this.entries.get(name);
+    if (existing && existing.record === record) {
+      if (existing.refusedUntil !== undefined && existing.refusedUntil <= Date.now()) {
+        this.entries.delete(name);
+      } else {
+        this.touch(name, existing);
+        return existing.tenant;
+      }
+    }
+
+    const entry: Entry = { record, tenant: this.activate(record) };
+    // A refusal is kept briefly and then retried from scratch; a success is kept until the
+    // record changes or the tenant falls out of the cache.
+    entry.tenant.catch(() => {
+      entry.refusedUntil = Date.now() + (this.options.refusalTtlMs ?? 2000);
+    });
+    this.entries.set(name, entry);
+    this.trim();
+    return entry.tenant;
+  }
+
+  private async activate(record: TenantRecord): Promise<Tenant> {
+    const { settings, keyPrefix, serverVersion } = this.options;
+    const fs = this.options.fs ?? defaultFs;
+
+    if (record.status !== 'active') {
+      throw new TenantRefusedError(503, 'not_active');
+    }
+    if (record.storageServer !== settings.cell) {
+      throw new TenantRefusedError(421, 'other_cell');
+    }
+    if (record.version !== serverVersion) {
+      throw new TenantRefusedError(421, 'other_version');
+    }
+
+    const expectedRoot = fillTemplate(settings.storage.rootTemplate, {
+      tenant: record.name,
+      storageServer: record.storageServer,
+    });
+
+    let mediaRoot: string;
+    try {
+      mediaRoot = await fs.realpath(expectedRoot);
+      if (!(await fs.isDirectory(mediaRoot))) {
+        throw new Error('not a directory');
+      }
+    } catch (error) {
+      throw new TenantRefusedError(503, 'storage_unavailable', { cause: error });
+    }
+
+    const tenant: Tenant = Object.freeze({
+      name: record.name,
+      record,
+      database: fillTemplate(settings.database.nameTemplate, { tenant: record.name }),
+      role: fillTemplate(settings.database.roleTemplate, { tenant: record.name }),
+      mediaRoot,
+      mediaLocation: settings.storage.mediaLocation,
+      keyPrefix: tenantKeyPrefix(keyPrefix, record.name),
+      externalDomain: `https://${record.name}.${settings.baseDomain}`,
+    });
+
+    for (const check of this.checks) {
+      try {
+        await runAsTenant(tenant, () => check.run(tenant));
+      } catch (error) {
+        if (error instanceof TenantRefusedError) {
+          throw error;
+        }
+        throw new TenantRefusedError(503, `check_failed:${check.name}`, { cause: error });
+      }
+    }
+
+    return tenant;
+  }
+
+  private touch(name: string, entry: Entry) {
+    this.entries.delete(name);
+    this.entries.set(name, entry);
+  }
+
+  private trim() {
+    const { maxActiveTenants } = this.options.settings;
+    while (this.entries.size > maxActiveTenants) {
+      const oldest = this.entries.keys().next();
+      if (oldest.done) {
+        return;
+      }
+      this.entries.delete(oldest.value);
+    }
+  }
+}

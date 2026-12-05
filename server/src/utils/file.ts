@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { CacheControl } from 'src/enum.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { ImmichReadStream } from 'src/repositories/storage.repository.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 import { onRouteError } from 'src/utils/logger.js';
 
 export function getFileNameWithoutExtension(path: string): string {
@@ -55,6 +56,11 @@ export const sendFile = async (
     promisify<string, SendFileOptions>(res.sendFile).bind(res)(path, options);
 
   try {
+    // PixelUnion: stored paths are not host paths on a shared API. Closed until translated.
+    if (isSharedApi()) {
+      throw new Error('Sending files is not available on a shared API yet');
+    }
+
     const file = await handler();
 
     await access(file.path, constants.R_OK);

@@ -9,6 +9,8 @@ import { SystemConfig } from 'src/dtos/config.dto.js';
 import { ImmichWorker, JobStatus, MetadataKey, QueueName, UserAvatarColor, UserStatus } from 'src/enum.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { applySharedApiEventPolicy, assertSharedApiEventAllowed } from 'src/tenancy/event-policy.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 import type { JobItem, JobSource, UploadFile } from 'src/types.js';
 
 type EmitHandlers = Partial<{ [T in EmitEvent]: Array<EventItem<T>> }>;
@@ -212,7 +214,9 @@ export class EventRepository {
       }
     }
 
-    const handlers = orderBy(items, ['priority'], ['asc']);
+    // PixelUnion: a shared API runs no per-tenant boot work; see src/tenancy/event-policy.ts.
+    const allowed = isSharedApi() ? applySharedApiEventPolicy(items) : items;
+    const handlers = orderBy(allowed, ['priority'], ['asc']);
 
     // register by priority
     for (const handler of handlers) {
@@ -235,6 +239,10 @@ export class EventRepository {
   }
 
   async onEvent<T extends EmitEvent>(event: { name: T; args: ArgsOf<T>; server: boolean }): Promise<void> {
+    if (isSharedApi()) {
+      assertSharedApiEventAllowed(event.name);
+    }
+
     const handlers = this.emitHandlers[event.name] || [];
     for (const { handler, server } of handlers) {
       // exclude handlers that ignore server events

@@ -6,6 +6,8 @@ import { DatabaseLock, SystemMetadataKey } from 'src/enum.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { getTemplateConfig, getTenantConfig } from 'src/tenancy/config/tenant-config.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 import type { DeepPartial } from 'src/types.js';
 import { getKeysDeep, unsetDeep } from 'src/utils/misc.js';
 
@@ -25,6 +27,11 @@ export const clearConfigCache = () => {
 };
 
 export const getConfig = async (repos: RepoDeps, { withCache }: { withCache: boolean }): Promise<SystemConfig> => {
+  // PixelUnion: a shared API has one config per tenant and no process-wide one.
+  if (isSharedApi()) {
+    return getTenantConfig((partial) => finishConfig(repos, partial, true));
+  }
+
   if (!withCache || !config) {
     const timestamp = lastUpdated;
     await asyncLock.acquire(DatabaseLock[DatabaseLock.GetSystemConfig], async () => {
@@ -40,7 +47,15 @@ export const getConfig = async (repos: RepoDeps, { withCache }: { withCache: boo
   return config!;
 };
 
+/** PixelUnion: the config template of a shared API, with no tenant in it. See tenant-config.ts. */
+export const getSharedTemplateConfig = (repos: RepoDeps): Promise<SystemConfig> =>
+  getTemplateConfig((partial) => finishConfig(repos, partial, true));
+
 export const updateConfig = async (repos: RepoDeps, newConfig: SystemConfig): Promise<SystemConfig> => {
+  if (isSharedApi()) {
+    throw new Error('The system config cannot be updated on a shared API');
+  }
+
   const { metadataRepo } = repos;
   // get the difference between the new config and the default config
   const partialConfig: DeepPartial<SystemConfig> = {};
@@ -74,7 +89,7 @@ const loadFromFile = async ({ metadataRepo, logger }: RepoDeps, filepath: string
 };
 
 const buildConfig = async (repos: RepoDeps) => {
-  const { configRepo, metadataRepo, logger } = repos;
+  const { configRepo, metadataRepo } = repos;
   const { configFile } = configRepo.getEnv();
 
   // load partial
@@ -82,6 +97,11 @@ const buildConfig = async (repos: RepoDeps) => {
     ? await loadFromFile(repos, configFile)
     : await metadataRepo.get(SystemMetadataKey.SystemConfig);
 
+  return finishConfig(repos, partial, !!configFile);
+};
+
+// PixelUnion: split from buildConfig so a shared API can finish a partial it built per tenant.
+const finishConfig = ({ logger }: RepoDeps, partial: unknown, fromFile: boolean): SystemConfig => {
   // merge with defaults
   const rawConfig = cloneDeep(defaults);
   for (const property of getKeysDeep(partial)) {
@@ -106,7 +126,7 @@ const buildConfig = async (repos: RepoDeps) => {
       const path = issue.path.join('.');
       messages.push(`  - [${path}] ${issue.message}`);
     }
-    if (configFile) {
+    if (fromFile) {
       throw new Error(messages.join('\n'));
     }
     logger.error('Validation error', messages);

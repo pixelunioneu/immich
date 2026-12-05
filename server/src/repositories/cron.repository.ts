@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { CronJob, CronTime } from 'cron';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 
 type CronBase = {
   name: string;
@@ -27,6 +28,11 @@ export class CronRepository {
   }
 
   create({ name, expression, onTick, start = true }: CronCreate): void {
+    // PixelUnion: a cron belongs to one tenant, and a shared API process to none.
+    if (isSharedApi()) {
+      throw new Error(`Cron jobs cannot be created on a shared API (${name})`);
+    }
+
     const job = new CronJob<null, null>(
       expression,
       onTick,

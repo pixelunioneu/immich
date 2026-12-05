@@ -50,34 +50,39 @@ import { AssetExifTable } from 'src/schema/tables/asset-exif.table.js';
 import type { AudioStreamInfo, VectorExtension, VideoFormat, VideoPacketInfo, VideoStreamInfo } from 'src/types.js';
 import { fromChecksum } from 'src/utils/request.js';
 
+// PixelUnion: named, so the shared-mode Kysely config (src/tenancy) logs exactly like this one.
+export const onPostgresNotice = (notice: Notice) => {
+  if (notice['severity'] !== 'NOTICE') {
+    console.warn('Postgres notice:', notice);
+  }
+};
+
+export const logKyselyEvent: NonNullable<KyselyConfig['log']> = (event) => {
+  if (event.level !== 'error') {
+    return;
+  }
+
+  if (isAssetChecksumConstraint(event.error)) {
+    return;
+  }
+
+  console.error('Query failed :', {
+    durationMs: event.queryDurationMillis,
+    error: event.error,
+    sql: event.query.sql,
+    params: event.query.parameters,
+  });
+};
+
 export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyConfig => {
   return {
     dialect: new PostgresJSDialect({
       postgres: createPostgres({
         connection,
-        onNotice: (notice: Notice) => {
-          if (notice['severity'] !== 'NOTICE') {
-            console.warn('Postgres notice:', notice);
-          }
-        },
+        onNotice: onPostgresNotice,
       }),
     }),
-    log(event) {
-      if (event.level !== 'error') {
-        return;
-      }
-
-      if (isAssetChecksumConstraint(event.error)) {
-        return;
-      }
-
-      console.error('Query failed :', {
-        durationMs: event.queryDurationMillis,
-        error: event.error,
-        sql: event.query.sql,
-        params: event.query.parameters,
-      });
-    },
+    log: logKyselyEvent,
   };
 };
 

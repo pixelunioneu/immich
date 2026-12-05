@@ -22,6 +22,8 @@ import {
   LogLevel,
   QueueName,
 } from 'src/enum.js';
+import { SharedSettings, parseSharedSettings } from 'src/tenancy/shared-settings.js';
+import { copyRequestTenantToContext } from 'src/tenancy/tenant-context.js';
 import type { VectorExtension } from 'src/types.js';
 
 export interface EnvData {
@@ -132,6 +134,8 @@ export interface EnvData {
   puApiHost: string | null;
   puTenantName: string | null;
   puServiceAccountTokenPath: string;
+  /** PixelUnion: shared mode, see src/tenancy/shared-settings.ts. Both parts are null by default. */
+  puShared: SharedSettings;
 }
 
 const productionKeys = {
@@ -342,6 +346,8 @@ const getEnv = (): EnvData => {
             const cid = req.header(ImmichHeader.CorrelationId) || cls.get(CLS_ID);
             cls.set(CLS_ID, cid);
             res.header(ImmichHeader.CorrelationId, cid);
+            // PixelUnion: shared mode pins the tenant on the request before Nest sees it.
+            copyRequestTenantToContext(cls, req);
           },
         },
       },
@@ -423,6 +429,7 @@ const getEnv = (): EnvData => {
     puTenantName: dto.PU_TENANT_NAME || null,
     puServiceAccountTokenPath:
       dto.PU_SERVICE_ACCOUNT_TOKEN_PATH || '/var/run/secrets/kubernetes.io/serviceaccount/token',
+    puShared: parseSharedSettings(dto, { workers }),
   };
 };
 

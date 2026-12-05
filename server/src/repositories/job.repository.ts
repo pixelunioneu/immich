@@ -9,6 +9,7 @@ import { ImmichWorker, JobName, JobStatus, MetadataKey, QueueCleanType, QueueJob
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 import type { JobCounts, JobItem, JobOf } from 'src/types.js';
 import { ImmichStartupError, getKeyByValue, getMethodNames } from 'src/utils/misc.js';
 
@@ -100,6 +101,11 @@ export class JobRepository {
   }
 
   watchWorkers() {
+    // PixelUnion: a shared API has no single worker to watch; each tenant has its own.
+    if (isSharedApi()) {
+      return;
+    }
+
     this.workerWatcher ??= setInterval(() => void this.checkWorkers(), WORKER_WATCH_INTERVAL_MS);
   }
 

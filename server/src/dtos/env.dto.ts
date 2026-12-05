@@ -90,5 +90,23 @@ export const EnvSchema = z
     PU_API_HOST: z.string().optional(),
     PU_TENANT_NAME: z.string().optional(),
     PU_SERVICE_ACCOUNT_TOKEN_PATH: z.string().optional(),
+    // PixelUnion: shared mode (one API process for many tenants). See src/tenancy/README.md.
+    PU_SHARED_API: stringBool.optional(),
+    PU_SHARED_WORKER: stringBool.optional(),
+    PU_SHARED_BASE_DOMAIN: z.string().optional(),
+    PU_SHARED_TENANT_FILE: absolutePath,
+    PU_SHARED_CELL: z.string().optional(),
+    PU_SHARED_DB_NAME_TEMPLATE: z.string().optional(),
+    PU_SHARED_DB_ROLE_TEMPLATE: z.string().optional(),
+    PU_SHARED_DB_MAX_POOLS: z.coerce.number().int().positive().optional(),
+    PU_SHARED_DB_POOL_SIZE: z.coerce.number().int().positive().optional(),
+    PU_SHARED_DB_CONNECTION_IDLE_SECONDS: z.coerce.number().int().positive().optional(),
+    PU_SHARED_DB_POOL_IDLE_SECONDS: z.coerce.number().int().positive().optional(),
+    PU_SHARED_DB_MAX_CONNECTIONS: z.coerce.number().int().positive().optional(),
+    PU_SHARED_MEDIA_ROOT_TEMPLATE: absolutePath,
+    PU_SHARED_MEDIA_LOCATION: absolutePath,
+    PU_SHARED_SECRETS_DIR: absolutePath,
+    PU_SHARED_KEY_PREFIX: z.string().optional(),
+    PU_SHARED_MAX_ACTIVE_TENANTS: z.coerce.number().int().positive().optional(),
   })
   .meta({ id: 'EnvDto' });

@@ -1,0 +1,76 @@
+import type { Provider } from '@nestjs/common';
+import type { KyselyConfig } from 'kysely';
+import type { Notice } from 'postgres';
+import type { EnvData } from 'src/repositories/config.repository.js';
+import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { getTenantKyselyConfig } from 'src/tenancy/database/tenant-dialect.js';
+import { TenantPools } from 'src/tenancy/database/tenant-pools.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { closedStorageRepository } from 'src/tenancy/storage/closed-storage.repository.js';
+import { FileTenantDirectory, TenantDirectory } from 'src/tenancy/tenant-directory.js';
+import { TenantRegistry } from 'src/tenancy/tenant-registry.js';
+
+/**
+PixelUnion: everything a shared API process is made of, built once at start-up.
+
+`app.module.ts` asks for this once. Outside shared mode it gets `null` and changes nothing.
+In shared mode it gets the pieces that replace the process-level singletons: the tenant
+registry, the per-tenant database pools and the Kysely config that dispatches over them,
+plus the Nest providers that swap the tenant-aware repositories in.
+*/
+export interface SharedApi {
+  registry: TenantRegistry;
+  pools: TenantPools;
+  directory: TenantDirectory;
+  kyselyConfig: KyselyConfig;
+  /** Appended to the API module's providers; a later provider replaces an earlier one. */
+  providers: Provider[];
+}
+
+export interface SharedApiOptions {
+  env: EnvData;
+  serverVersion: string;
+  /** The query logger of the single-tenant Kysely config, reused as it is. */
+  log: KyselyConfig['log'];
+  onNotice?: (notice: Notice) => void;
+}
+
+export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApiOptions): SharedApi | null => {
+  const settings = env.puShared.api;
+  // The switch is read in two ways (see shared-mode.ts). They must agree, or half the
+  // process would think it has one tenant and the other half that it has many.
+  if (isSharedApi() !== (settings !== null)) {
+    throw new Error('Shared mode: PU_SHARED_API is not read consistently');
+  }
+  if (!settings) {
+    return null;
+  }
+
+  const directory = new FileTenantDirectory(settings.tenantFile, {
+    onError: (error) => console.error('Shared mode: could not reload the tenant file, keeping the last one:', error),
+  });
+
+  const pools = new TenantPools({ connection: env.database.config, settings: settings.database, onNotice });
+
+  const registry = new TenantRegistry({
+    settings,
+    keyPrefix: env.puShared.keyPrefix,
+    serverVersion,
+    directory,
+  });
+
+  // The first thing asked of a tenant: is its database there, and is it really its own.
+  registry.addCheck({ name: 'database', run: (tenant) => pools.verify(tenant) });
+
+  return {
+    registry,
+    pools,
+    directory,
+    kyselyConfig: getTenantKyselyConfig(pools, log),
+    providers: [
+      { provide: TenantRegistry, useValue: registry },
+      { provide: TenantPools, useValue: pools },
+      { provide: StorageRepository, useFactory: closedStorageRepository },
+    ],
+  };
+};

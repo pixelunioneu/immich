@@ -18,6 +18,8 @@ import { MoveRepository } from 'src/repositories/move.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { currentTenant } from 'src/tenancy/tenant-context.js';
 import type { VideoInterfaces } from 'src/types.js';
 import { getAssetFile } from 'src/utils/asset.util.js';
 import { getConfig } from 'src/utils/config.js';
@@ -94,6 +96,12 @@ export class StorageCore {
   }
 
   static getMediaLocation(): string {
+    // PixelUnion: on a shared API the location belongs to the tenant in context. It is the
+    // prefix stored paths carry, not where the files are on this host; see src/tenancy/storage.
+    if (isSharedApi()) {
+      return currentTenant('the media location').mediaLocation;
+    }
+
     if (mediaLocation === undefined) {
       throw new Error('Media location is not set.');
     }
@@ -102,6 +110,10 @@ export class StorageCore {
   }
 
   static setMediaLocation(location: string) {
+    if (isSharedApi()) {
+      throw new Error('The media location cannot be set on a shared API');
+    }
+
     mediaLocation = location;
   }
 

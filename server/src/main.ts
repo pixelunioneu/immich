@@ -20,8 +20,18 @@ class Workers {
 
   /** Boot all enabled workers */
   async bootstrap() {
+    const { workers, puShared } = new ConfigRepository().getEnv();
+
+    // PixelUnion: a shared API has no database of its own to ask about maintenance mode or
+    // to wait on. A tenant in maintenance is not routed here.
+    if (puShared.api) {
+      for (const worker of workers) {
+        this.startWorker(worker);
+      }
+      return;
+    }
+
     const isMaintenanceMode = await this.isMaintenanceMode();
-    const { workers } = new ConfigRepository().getEnv();
 
     if (isMaintenanceMode) {
       this.startWorker(ImmichWorker.Maintenance);
@@ -124,6 +134,12 @@ class Workers {
   onExit(name: ImmichWorker, exitCode: number | null) {
     // restart immich server
     if (exitCode === ExitCode.AppRestart || this.restarting) {
+      // PixelUnion: nothing in a shared API asks for a restart; treat one as a crash.
+      if (new ConfigRepository().getEnv().puShared.api) {
+        console.error(`${name} worker asked for a restart on a shared API`);
+        process.exit(1);
+      }
+
       this.restarting = true;
 
       console.info(`${name} worker shutdown for restart`);
@@ -161,6 +177,11 @@ async function main() {
   }
 
   if (immichApp === 'immich-admin') {
+    // PixelUnion: the admin CLI works on one tenant's database; a shared API has none.
+    if (process.env.PU_SHARED_API && process.env.PU_SHARED_API !== 'false') {
+      console.error('immich-admin cannot run with PU_SHARED_API set');
+      process.exit(1);
+    }
     process.title = 'immich_admin_cli';
     process.env.IMMICH_LOG_LEVEL = LogLevel.Warn;
 
