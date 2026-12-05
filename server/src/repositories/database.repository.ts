@@ -28,6 +28,7 @@ import 'src/schema/index.js'; // make sure all schema definitions are imported f
 
 // eslint-disable-next-line import-x/no-duplicates
 import { DB } from 'src/schema/index.js';
+import { perTenant } from 'src/tenancy/per-tenant.js';
 import type { ExtensionVersion, VectorExtension } from 'src/types.js';
 import { vectorIndexQuery } from 'src/utils/database.js';
 
@@ -52,14 +53,21 @@ export async function getVectorExtension(runner: Kysely<DB>): Promise<VectorExte
   return cachedVectorExtension;
 }
 
-export const probes: Record<VectorIndex, number> = {
-  [VectorIndex.Clip]: 1,
-  [VectorIndex.Face]: 1,
-};
+// PixelUnion: per tenant on a shared API; the right probe count depends on the size of a tenant's index.
+export const probes: Record<VectorIndex, number> = perTenant(
+  () => ({
+    [VectorIndex.Clip]: 1,
+    [VectorIndex.Face]: 1,
+  }),
+  { lazy: true, what: 'the vector probes' },
+);
+
+const newAsyncLock = () => new AsyncLock();
 
 @Injectable()
 export class DatabaseRepository {
-  private readonly asyncLock = new AsyncLock();
+  // PixelUnion: per tenant on a shared API; one tenant holding a lock must not hold up the others.
+  private readonly asyncLock = perTenant(newAsyncLock);
 
   constructor(
     @InjectKysely() private db: Kysely<DB>,

@@ -9,6 +9,7 @@ import { ConfigFFmpegDto } from 'src/dtos/config.dto.js';
 import { CacheControl, ImmichWorker, Permission } from 'src/enum.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
+import { perTenant } from 'src/tenancy/per-tenant.js';
 import type { VideoPacketInfo, VideoStreamInfo } from 'src/types.js';
 import { PendingEvents } from 'src/utils/event.js';
 import { ImmichFileResponse } from 'src/utils/file.js';
@@ -18,11 +19,17 @@ type AssetWithStreamInfo = { videoStream: VideoStreamInfo & { timeBase: number }
 type Segmentation = { fps: number; framesPerSegment: number; segmentCount: number; segmentDuration: number };
 type ApiSession = { lastRequestedSegment: number | null; lastVariantIndex: number | null };
 
+const newPendingSegments = () => new PendingEvents<'HlsSegmentResult'>({ timeoutMs: 15_000 });
+const newPendingSessions = () => new PendingEvents<'HlsSessionResult'>({ timeoutMs: 5000 });
+const newSessions = () => new Map<string, ApiSession>();
+
 @Injectable()
 export class HlsService extends BaseService {
-  private pendingSegments = new PendingEvents<'HlsSegmentResult'>({ timeoutMs: 15_000 });
-  private pendingSessions = new PendingEvents<'HlsSessionResult'>({ timeoutMs: 5000 });
-  private sessions = new Map<string, ApiSession>();
+  // PixelUnion: per tenant on a shared API, so a result that arrives for one tenant can never
+  // complete or end a session of another, whatever session id it names.
+  private pendingSegments = perTenant(newPendingSegments);
+  private pendingSessions = perTenant(newPendingSessions);
+  private sessions = perTenant(newSessions);
 
   @OnEvent({ name: 'HlsSessionResult', server: true, workers: [ImmichWorker.Api] })
   onSessionResult(event: ArgOf<'HlsSessionResult'>) {
