@@ -3,11 +3,13 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SystemMetadataKey } from 'src/enum.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { TenantRegistry } from 'src/tenancy/tenant-registry.js';
 import type { Tenant } from 'src/tenancy/tenant.js';
+import { getConfig } from 'src/utils/config.js';
 
 /**
 PixelUnion: what a single-tenant server checks about its database when it starts, done per
@@ -23,6 +25,8 @@ the tenant's version (its worker, or a migration step before it).
   ships. One more or one less and the queries of this build are not safe to run.
 - `media-location`: the paths stored in the tenant's database carry the media location this
   process translates. Otherwise every file would be refused as outside it.
+- `config`: the tenant's config can be built, which includes its secrets being there. A
+  tenant without them is refused here instead of failing on every request.
 - vector probes: not a refusal. Reads how the tenant's vector indexes are built so searches
   use a fitting probe count; on failure the defaults stay.
 */
@@ -56,11 +60,13 @@ export class TenantActivation {
     private databaseRepository: DatabaseRepository,
     private systemMetadataRepository: SystemMetadataRepository,
     private assetRepository: AssetRepository,
+    private configRepository: ConfigRepository,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(TenantActivation.name);
     registry.addCheck({ name: 'schema', run: () => this.checkSchema() });
     registry.addCheck({ name: 'media-location', run: (tenant) => this.checkMediaLocation(tenant) });
+    registry.addCheck({ name: 'config', run: () => this.checkConfig() });
     registry.addCheck({ name: 'vector-probes', run: (tenant) => this.loadVectorProbes(tenant) });
   }
 
@@ -77,6 +83,13 @@ export class TenantActivation {
         `The database schema is not the one of this build (${missing.length} migrations not applied, ${unknown.length} not known here)`,
       );
     }
+  }
+
+  private async checkConfig(): Promise<void> {
+    await getConfig(
+      { configRepo: this.configRepository, metadataRepo: this.systemMetadataRepository, logger: this.logger },
+      { withCache: true },
+    );
   }
 
   private async checkMediaLocation(tenant: Tenant): Promise<void> {

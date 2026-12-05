@@ -4,6 +4,7 @@ import { ClsService } from 'nestjs-cls';
 import { Telemetry } from 'src/decorators.js';
 import { LogFormat, LogLevel } from 'src/enum.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { peekTenant } from 'src/tenancy/tenant-context.js';
 
 type LogDetails = any;
 type LogFunction = () => string;
@@ -48,6 +49,12 @@ export class MyConsoleLogger extends ConsoleLogger {
     const correlationId = this.cls?.getId();
     if (correlationId) {
       prefix += `~${correlationId}`;
+    }
+
+    // PixelUnion: on a shared API every line says which tenant it is about.
+    const tenant = peekTenant()?.name;
+    if (tenant) {
+      prefix += ` tenant=${tenant}`;
     }
 
     if (!prefix) {
