@@ -581,7 +581,8 @@ try {
       cpSync(mediaRoot('beta'), mediaRoot(name), { recursive: true });
     }
     writeTenants(['alpha', 'beta', ...names]);
-    const measured = start('api-measure', apiEnv);
+    // Telemetry off for the measurements, as in the flag-off run they are compared with.
+    const measured = start('api-measure', { ...apiEnv, IMMICH_TELEMETRY_INCLUDE: '' });
     await waitForLog('api-measure', /\S/, 5000).catch(() => {});
     for (let attempt = 0; attempt < 120; attempt++) {
       try {
