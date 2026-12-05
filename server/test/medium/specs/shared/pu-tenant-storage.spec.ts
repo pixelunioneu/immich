@@ -199,6 +199,25 @@ describe('shared API: files of two tenants', () => {
     await harness?.close();
   });
 
+  describe('activation', () => {
+    it('refuses a tenant whose storage folders have no markers, as an unmounted volume has none', async () => {
+      const refused = await request(gamma, '/api/users/me');
+      expect(refused.status).toBe(503);
+      expect(refused.text).not.toContain(gamma.mediaRoot);
+      expect(refused.text).not.toContain('immich');
+    });
+
+    it('serves the same tenant once its markers are there, and never wrote them itself', async () => {
+      expect(() => readFileSync(join(gamma.mediaRoot, 'upload', '.immich'))).toThrow();
+
+      markers(gamma, true);
+      // A refusal is remembered for a moment; then the tenant is checked again from scratch.
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+      const served = await request(gamma, '/api/users/me');
+      expect(served.status).toBe(200);
+    });
+  });
+
   describe('same stored path, different bytes', () => {
     const ID = '33333333-3333-4333-8333-333333333333';
     const ORIGINAL = `/data/upload/${USER_ID}/ab/cd/a.jpg`;

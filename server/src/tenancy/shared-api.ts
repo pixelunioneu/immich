@@ -7,6 +7,7 @@ import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { getTenantKyselyConfig } from 'src/tenancy/database/tenant-dialect.js';
 import { TenantPools } from 'src/tenancy/database/tenant-pools.js';
 import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { storageCheck } from 'src/tenancy/storage/storage-check.js';
 import { TenantMediaRepository } from 'src/tenancy/storage/tenant-media.repository.js';
 import { TenantStorageRepository } from 'src/tenancy/storage/tenant-storage.repository.js';
 import { FileTenantDirectory, TenantDirectory } from 'src/tenancy/tenant-directory.js';
@@ -63,6 +64,7 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
 
   // The first thing asked of a tenant: is its database there, and is it really its own.
   registry.addCheck({ name: 'database', run: (tenant) => pools.verify(tenant) });
+  registry.addCheck(storageCheck);
 
   return {
     registry,
