@@ -1,0 +1,114 @@
+# Shared mode: one API process for many tenants
+
+PixelUnion fork only. Off by default: without the flags below the server is the single-tenant
+server it always was, and nothing in this folder runs.
+
+## What it is
+
+Normally every tenant has its own API process and its own worker process. In shared mode one
+API process serves many tenants. Each tenant still has its own database, its own directory of
+files and its own worker. The API process has no tenant of its own: every request, socket and
+event is handled for exactly one tenant, found as described below, and everything the request
+touches (database, files, config, queues, socket rooms) is chosen from that tenant.
+
+Two flags:
+
+| flag | process | meaning |
+|---|---|---|
+| `PU_SHARED_API` | the shared API | no tenant of its own; needs `IMMICH_WORKERS_INCLUDE=api` |
+| `PU_SHARED_WORKER` | a tenant's worker next to a shared API | still one tenant (`PU_TENANT_NAME`); only its queue prefix and the way it reaches the API change |
+
+A worker is treated as untrusted by the shared API. It can only speak for its own tenant.
+
+## Rules the code follows
+
+1. Fail closed. There is no default tenant, no fallback database and no fallback path. Code that
+   needs a tenant and has none throws (`currentTenant()`).
+2. Every database pool checks which database and role it is connected as before it is used.
+3. Every file is reached by walking from the tenant's directory without following a symbolic link.
+4. A message from a worker is believed about nothing; its tenant is the channel it arrived on.
+5. Metrics never carry the tenant as a label. Log lines carry it (`tenant=<name>`).
+
+## How a request finds its tenant
+
+`tenant.middleware.ts` runs before anything else. The tenant is the one label in front of
+`PU_SHARED_BASE_DOMAIN` in the raw `Host` header (never a forwarded-host header). The name is
+looked up in the tenant directory and the tenant is activated (`tenant-registry.ts`): its
+record must be active, on this cell and on this server version, its directory must be there,
+and the activation checks must pass (database identity, storage markers, schema, media
+location, config and secrets). A tenant that is refused gets 404, 421 or 503 with a body that
+does not say why. `/api/server/ping` is answered before any of this, for health probes.
+
+The tenant is pinned on the request and put in the async context. `runAsTenant(tenant, fn)` and
+`currentTenant()` in `tenant-context.ts` are the only two ways in and out. Work that does not
+start from an HTTP request names its tenant explicitly: the socket handshake (from its `Host`
+header), events from a worker (from the channel), activation checks.
+
+## The parts
+
+| part | files | what it does |
+|---|---|---|
+| settings | `shared-settings.ts`, `shared-mode.ts` | parse and validate `PU_SHARED_*`; anything ambiguous stops start-up |
+| tenants | `tenant.ts`, `tenant-directory.ts`, `tenant-registry.ts` | the tenant record (interface plus a file-backed directory), activation, refusals |
+| database | `database/` | one Kysely object that hands each query the pool of the tenant in context; a pool per tenant, connected as the tenant's role, checked, closed when idle |
+| storage | `storage/` | stored paths (`/data/...`) are turned into file access inside the tenant's directory; see `contained-fs.ts` for the symbolic link rules |
+| config | `config/` | a tenant's system config is the template file (`IMMICH_CONFIG_FILE`) with the tenant's record laid over it; in the `oauth` section `{tenant}` and `{secret:<name>}` are filled in per tenant |
+| secrets | `secrets/` | per-tenant secrets by tenant and name through an interface; the file-backed store reads `<PU_SHARED_SECRETS_DIR>/<tenant>/<name>` |
+| queues | `queue/` | BullMQ queues per tenant under `tenant:{<name>}:bull` on one connection |
+| sockets and events | `events/` | rooms carry the tenant; two channels per tenant between the API and the tenant's worker, with allowlists for what may cross |
+| boot and events | `event-policy.ts` | which start-up handlers run in a shared process, and which events it refuses |
+| activation | `activation/` | read-only checks on a tenant's database before it is served |
+| per-tenant state | `per-tenant.ts` | fields that were one per process become one per tenant |
+
+## What a shared API does not do
+
+- It does not migrate a tenant's database or rewrite stored paths. It refuses a tenant whose
+  schema or media location is not what this build and configuration expect.
+- It runs no jobs and no crons, and has no maintenance mode.
+- It does not change its configuration or restart because of anything a tenant does: config
+  updates, restarts and external libraries are refused.
+- It does not serve files outside the media location (external libraries).
+
+## Settings
+
+| variable | default | meaning |
+|---|---|---|
+| `PU_SHARED_BASE_DOMAIN` | required | tenants are `<tenant>.<base domain>` |
+| `PU_SHARED_TENANT_FILE` | required | JSON file with the tenant records |
+| `PU_SHARED_CELL` | required | the storage server this process serves; other tenants are refused |
+| `IMMICH_CONFIG_FILE` | required | the config template |
+| `DB_VECTOR_EXTENSION` | required | must be set explicitly in shared mode |
+| `PU_SHARED_MEDIA_ROOT_TEMPLATE` | required | where a tenant's files are, with `{tenant}` as a whole path segment and optionally `{storageServer}` |
+| `PU_SHARED_MEDIA_LOCATION` | `/data` | the prefix stored paths carry |
+| `PU_SHARED_DB_NAME_TEMPLATE` | `{tenant}` | database name of a tenant |
+| `PU_SHARED_DB_ROLE_TEMPLATE` | `{tenant}` | role the connection runs as for a tenant |
+| `PU_SHARED_DB_POOL_SIZE` | 4 | connections per tenant |
+| `PU_SHARED_DB_MAX_POOLS` | 256 | tenants with an open pool |
+| `PU_SHARED_DB_MAX_CONNECTIONS` | 400 | connections of the whole process |
+| `PU_SHARED_DB_CONNECTION_IDLE_SECONDS` | 30 | an idle connection is closed |
+| `PU_SHARED_DB_POOL_IDLE_SECONDS` | 300 | an idle pool is closed |
+| `PU_SHARED_SECRETS_DIR` | none | directory of the file-backed secret store |
+| `PU_SHARED_KEY_PREFIX` | `tenant` | first part of every key and channel on the shared Valkey |
+| `PU_SHARED_MAX_ACTIVE_TENANTS` | 1024 | tenants that keep their caches at once |
+
+The tenant file: `{ "tenants": { "<name>": { "status": "active", "storageServer": "...",
+"version": "...", "quotaGb": null, "idp": false } } }`. It is read again when it changes.
+
+## What has to be true around the process
+
+The code keeps tenants apart inside the process. Three things outside it have to hold as well:
+
+- The database login of the shared API can become each tenant's role and nothing more, and a
+  tenant's role can only use that tenant's database.
+- The shared Valkey limits each worker to its own keys and channels (`tenant:{<name>}:*`).
+  Without that, the prefix is a convention and not a boundary.
+- A shared API runs on Linux. Elsewhere the file access rules are checked but can be raced.
+
+## Tests
+
+- Unit specs next to the code, named `pu-*.spec.ts`.
+- `test/medium/specs/shared/`: one process, several tenants with colliding data (same user id,
+  email, API key, album id, stored paths), real Postgres and Valkey.
+- `src/pu-shared-invariants.spec.ts`: lists of where the rest of the server keeps state,
+  touches files, reads the environment and sends events. It fails when an upstream merge adds
+  one, so that it gets looked at.
