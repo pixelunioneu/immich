@@ -37,7 +37,7 @@ At PixelUnion, we value openness and open source. This document is a short index
 31. FUTO Backups not available (upstream v3.4): not mounted, not in the image, not in the UI, routes blocked
 32. Passkeys disabled (upstream v3.4): `/api/passkeys` blocked, no passkey settings, no passkey domain on iOS
 33. Fork test suite and merge guards (`pu-*` specs, controller snapshot, version parity)
-34. Shared mode: one API process for many tenants, behind `PU_SHARED_API` (`server/src/tenancy`, off by default)
+34. Shared mode: one API process for many tenants, behind `PU_SHARED_API` and `PU_SHARED_WORKER` (off by default). `server/src/tenancy/README.md` has the detail; `server/src/pu-shared-invariants.spec.ts` lists the edits it needs in upstream files
 
 The numbers are local to this file. The Notion page "Immich Fork: PixelUnion Changes vs Upstream" has the detail for each change: what, which files, why, and how to resolve it in a merge.
 
@@ -56,5 +56,5 @@ The numbers are local to this file. The Notion page "Immich Fork: PixelUnion Cha
    - `git diff --name-only vX.Y.Z HEAD` lists only fork files, or new ones you can explain.
    - Every file in `git diff --name-only <previous upstream tag> main` still differs from upstream, or you can explain why not.
    - The web app calls no blocked route outside the admin pages: search the upstream web diff for new callers of the SDK functions behind `BLOCKED_ROUTE_PREFIXES` (for example `getAdminConfig`). In v3.4 upstream started to load the admin config when an admin's session is set up; the fork removes that in `web/src/lib/managers/auth-manager.svelte.ts`.
-5. Run all suites: server unit and medium, web unit, frontdoor, the mobile `pu` tests and `mise run //e2e:test-pu`. Two tests go red on purpose when upstream adds something: the controller snapshot (`pu-blocked-route.guard.spec.ts`) and the frontdoor version parity test.
+5. Run all suites: server unit and medium, web unit, frontdoor, the mobile `pu` tests and `mise run //e2e:test-pu`. Three tests go red on purpose when upstream adds something: the controller snapshot (`pu-blocked-route.guard.spec.ts`), the frontdoor version parity test, and the shared mode invariants (`pu-shared-invariants.spec.ts`: new process-wide state, direct file access, `process.env` reads or server events have to be looked at for a process that serves many tenants).
 6. Update the Notion page and this file.
