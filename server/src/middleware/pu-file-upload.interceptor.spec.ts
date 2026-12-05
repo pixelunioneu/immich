@@ -117,6 +117,26 @@ describe('FileUploadInterceptor in the context of a tenant', () => {
       expect(seen.createWriteStream).toBeUndefined();
     });
 
+    it('reports a request without tenant to the remover, and does not throw out of the error handler', () => {
+      const removed = vi.fn();
+      expect(() => interceptor.removeFile(requestOf(), { path: '/data/upload/a.jpg' }, removed)).not.toThrow();
+      expect(removed).toHaveBeenCalledWith(expect.objectContaining({ name: 'NoTenantContextError' }));
+      expect(seen.unlink).toBeUndefined();
+
+      const request = requestOf();
+      interceptor.handleFile(request, fileOf(), vi.fn());
+      expect(() => request.emit('error', new Error('boom'))).not.toThrow();
+      expect(logger.error).toHaveBeenCalled();
+      expect(seen.onUploadError).toBeUndefined();
+
+      const switched = requestOf(beta);
+      const again = vi.fn();
+      runAsTenant(alpha, () => interceptor.removeFile(switched, { path: '/x' }, again));
+      expect(again).toHaveBeenCalledWith(expect.objectContaining({ name: 'TenantSwitchError' }));
+      interceptor.handleFile(switched, fileOf(), vi.fn());
+      expect(() => runAsTenant(alpha, () => switched.emit('error', new Error('boom')))).not.toThrow();
+    });
+
     it('reports a request without tenant to the file filter instead of deciding', () => {
       const callback = vi.fn();
       interceptor.fileFilter(requestOf(), fileOf(), callback);

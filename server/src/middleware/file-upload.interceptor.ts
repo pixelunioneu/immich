@@ -112,8 +112,12 @@ export class FileUploadInterceptor implements NestInterceptor {
       } else {
         this.logger.error(`Upload failed with: ${error}`);
       }
-      // PixelUnion:
-      asRequestTenant(request, () => this.assetService.onUploadError(request, file)).catch(this.logger.error);
+      // PixelUnion: an emitter calls this, so a failure to name the tenant is logged and not thrown.
+      try {
+        asRequestTenant(request, () => this.assetService.onUploadError(request, file)).catch(this.logger.error);
+      } catch (error) {
+        this.logger.error(`Upload failed with: ${error}`);
+      }
     });
 
     try {
@@ -165,10 +169,14 @@ export class FileUploadInterceptor implements NestInterceptor {
   }
 
   private removeFile(request: AuthRequest, file: Express.Multer.File, callback: (error: Error | null) => void) {
-    // PixelUnion:
-    asRequestTenant(request, () => this.storageRepository.unlink(file.path))
-      .then(() => callback(null))
-      .catch(callback);
+    try {
+      // PixelUnion:
+      asRequestTenant(request, () => this.storageRepository.unlink(file.path))
+        .then(() => callback(null))
+        .catch(callback);
+    } catch (error) {
+      callback(error as Error);
+    }
   }
 
   private getHandler(route: RouteKey) {
