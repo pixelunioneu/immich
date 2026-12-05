@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { runAsTenant, setRequestTenant } from 'src/tenancy/tenant-context.js';
+import { withTenantAttributes } from 'src/tenancy/tenant-observability.js';
 import { TenantRefusedError, TenantRegistry } from 'src/tenancy/tenant-registry.js';
 import { tenantFromHost, type Tenant } from 'src/tenancy/tenant.js';
 
@@ -62,7 +63,7 @@ export const tenantMiddleware = ({ baseDomain, registry, onRefused }: TenantMidd
       // Only the lookup above is guarded: an error from the application below belongs to
       // the application's own error handling, not to a refusal.
       setRequestTenant(req, tenant);
-      runAsTenant(tenant, () => next());
+      runAsTenant(tenant, () => withTenantAttributes(tenant.name, () => next()));
     };
 
     enter().catch((error: unknown) => next(error));

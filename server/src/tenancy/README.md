@@ -27,7 +27,8 @@ A worker is treated as untrusted by the shared API. It can only speak for its ow
 2. Every database pool checks which database and role it is connected as before it is used.
 3. Every file is reached by walking from the tenant's directory without following a symbolic link.
 4. A message from a worker is believed about nothing; its tenant is the channel it arrived on.
-5. Metrics never carry the tenant as a label. Log lines carry it (`tenant=<name>`).
+5. Metrics never carry the tenant as a label. Log lines carry it (`tenant=<name>`), and so do the
+   trace span and the error report of a request (`pu.tenant`).
 
 ## How a request finds its tenant
 
@@ -59,6 +60,7 @@ header), events from a worker (from the channel), activation checks.
 | boot and events | `event-policy.ts` | which start-up handlers run in a shared process, and which events it refuses |
 | activation | `activation/` | read-only checks on a tenant's database before it is served |
 | per-tenant state | `per-tenant.ts` | fields that were one per process become one per tenant |
+| observability | `tenant-observability.ts` | the tenant on the trace span and the error report of a request |
 
 ## What a shared API does not do
 
