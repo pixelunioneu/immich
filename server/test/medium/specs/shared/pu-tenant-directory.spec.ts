@@ -1,5 +1,6 @@
-import { createServer } from 'node:net';
-import { ValkeyTenantDirectory } from 'src/tenancy/tenant-directory.js';
+import { Redis } from 'ioredis';
+import { connect, createServer, type Socket } from 'node:net';
+import { TenantDirectoryUnavailableError, ValkeyTenantDirectory } from 'src/tenancy/tenant-directory.js';
 import { CELL, seedUser, startSharedApi, type SharedHarness } from 'test/medium/specs/shared/harness.js';
 
 /**
@@ -17,6 +18,36 @@ const directory = (port: number) =>
     maxRecords: 8,
   });
 const USER_ID = '6c1c0a3e-2c6a-4b3e-9d5e-2f4b7c8d9e01';
+
+/** A TCP proxy in front of Valkey that can be cut, like a network that goes away. */
+const startProxy = async (target: { host: string; port: number }) => {
+  const sockets = new Set<Socket>();
+  const server = createServer((client) => {
+    const upstream = connect(target.port, target.host);
+    for (const socket of [client, upstream]) {
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.on('close', () => sockets.delete(socket));
+    }
+    client.pipe(upstream).pipe(client);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (server.address() as { port: number }).port,
+    cut: () => {
+      server.close();
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+    },
+  };
+};
+
+const elapsed = async <T>(work: () => Promise<T>) => {
+  const started = Date.now();
+  const result = await work();
+  return { result, ms: Date.now() - started };
+};
 
 describe('shared API: tenant directory on Valkey', () => {
   let harness: SharedHarness;
@@ -86,6 +117,20 @@ describe('shared API: tenant directory on Valkey', () => {
     expect(await me('alpha')).toBe(200);
   });
 
+  it('refuses within the command timeout while Valkey does not answer, and serves again after', async () => {
+    const pauser = new Redis({ host: harness.valkey.host, port: harness.valkey.port });
+    try {
+      await pauser.call('CLIENT', 'PAUSE', '1500', 'ALL');
+      const { result, ms } = await elapsed(() => me('alpha'));
+      expect(result).toBe(503);
+      expect(ms).toBeLessThan(1200);
+    } finally {
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+      await pauser.quit();
+    }
+    expect(await me('alpha')).toBe(200);
+  });
+
   it('refuses every tenant while the heartbeat is missing', async () => {
     await harness.setHeartbeat(null);
     expect(await me('alpha')).toBe(503);
@@ -102,7 +147,21 @@ describe('shared API: tenant directory on Valkey', () => {
     it('does not start before the controller has written the directory', async () => {
       await harness.setHeartbeat(null);
       const subject = directory(harness.valkey.port);
-      await expect(subject.start()).rejects.toThrow(/directory:heartbeat/);
+      await expect(subject.start()).rejects.toThrow(/\{directory\}:heartbeat/);
+      await subject.close();
+    });
+
+    it('refuses at once while the connection is down', async () => {
+      const proxy = await startProxy(harness.valkey);
+      const subject = directory(proxy.port);
+      await subject.start();
+      await expect(subject.get('alpha')).resolves.toMatchObject({ name: 'alpha' });
+
+      proxy.cut();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const { result, ms } = await elapsed(() => subject.get('alpha').catch((error: unknown) => error));
+      expect(result).toBeInstanceOf(TenantDirectoryUnavailableError);
+      expect(ms).toBeLessThan(600);
       await subject.close();
     });
 

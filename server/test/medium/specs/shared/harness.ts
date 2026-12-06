@@ -71,8 +71,8 @@ export interface DirectoryRecord {
 }
 
 /** Where the tests and the server agree the directory is: the default `PU_SHARED_DIRECTORY_PREFIX`. */
-export const DIRECTORY_TENANTS_KEY = 'directory:tenants';
-export const DIRECTORY_HEARTBEAT_KEY = 'directory:heartbeat';
+export const DIRECTORY_TENANTS_KEY = '{directory}:tenants';
+export const DIRECTORY_HEARTBEAT_KEY = '{directory}:heartbeat';
 
 export interface RequestOptions {
   host: string;

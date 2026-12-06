@@ -169,9 +169,9 @@ const serverVersion = JSON.parse(readFileSync(join(serverDir, 'package.json'), '
 // The tenant directory, written the way its controller writes it: one hash and a heartbeat.
 const writeTenants = (names) => {
   const record = JSON.stringify({ status: 'active', storageServer: 'cell1', version: serverVersion, quotaGb: null });
-  valkey('del', 'directory:tenants');
-  valkey('hset', 'directory:tenants', ...names.flatMap((name) => [name, record]));
-  valkey('set', 'directory:heartbeat', String(Date.now()));
+  valkey('del', '{directory}:tenants');
+  valkey('hset', '{directory}:tenants', ...names.flatMap((name) => [name, record]));
+  valkey('set', '{directory}:heartbeat', String(Date.now()));
 };
 
 const baseEnv = {
@@ -535,8 +535,8 @@ try {
     total: keys.length,
     alpha: keys.filter((key) => key.startsWith('tenant:{alpha}:')).length,
     beta: keys.filter((key) => key.startsWith('tenant:{beta}:')).length,
-    directory: keys.filter((key) => key.startsWith('directory:')).toSorted(),
-    other: keys.filter((key) => !/^tenant:\{(alpha|beta)\}:/.test(key) && !key.startsWith('directory:')),
+    directory: keys.filter((key) => key.startsWith('{directory}:')).toSorted(),
+    other: keys.filter((key) => !/^tenant:\{(alpha|beta)\}:/.test(key) && !key.startsWith('{directory}:')),
   };
   for (const socket of Object.values(sockets)) {
     socket.close();

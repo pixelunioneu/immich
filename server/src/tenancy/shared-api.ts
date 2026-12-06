@@ -7,6 +7,7 @@ import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { TenantActivation } from 'src/tenancy/activation/tenant-activation.js';
 import { getTenantKyselyConfig } from 'src/tenancy/database/tenant-dialect.js';
 import { TenantPools } from 'src/tenancy/database/tenant-pools.js';
+import { DropLog } from 'src/tenancy/events/event-bus.js';
 import { isSharedApi } from 'src/tenancy/shared-mode.js';
 import { storageCheck } from 'src/tenancy/storage/storage-check.js';
 import { TenantMediaRepository } from 'src/tenancy/storage/tenant-media.repository.js';
@@ -56,6 +57,8 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
     throw new Error('Shared mode: DB_VECTOR_EXTENSION must be set');
   }
 
+  // ioredis reports every failed attempt to reconnect; a few of them are enough in a log.
+  const directoryErrors = new DropLog((line) => console.warn(line), 3);
   const directory = new ValkeyTenantDirectory({
     connection: {
       ...env.redis,
@@ -65,6 +68,7 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
     prefix: settings.directory.prefix,
     maxStaleMs: settings.directory.maxStaleSeconds * 1000,
     maxRecords: settings.maxActiveTenants,
+    onConnectionError: (error) => directoryErrors.drop(`Shared mode: tenant directory connection: ${error.message}`),
     onInvalid: (name, error) => console.error(`Shared mode: the directory record of ${name} is invalid:`, error),
     onStaleChange: (stale, ageMs) =>
       stale

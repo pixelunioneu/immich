@@ -20,19 +20,20 @@ const fakeValkey = () => {
       state.status = 'ready';
       return Promise.resolve();
     }),
-    get: vi.fn((key: string) => Promise.resolve(key === 'directory:heartbeat' ? state.heartbeat : null)),
+    get: vi.fn((key: string) => Promise.resolve(key === '{directory}:heartbeat' ? state.heartbeat : null)),
+    on: vi.fn(),
     quit: vi.fn(() => Promise.resolve('OK')),
     disconnect: vi.fn(),
     pipeline: () => {
       const calls: [string, string?][] = [];
       const pipeline = {
         hget: (key: string, field: string) => {
-          expect(key).toBe('directory:tenants');
+          expect(key).toBe('{directory}:tenants');
           calls.push(['hget', field]);
           return pipeline;
         },
         get: (key: string) => {
-          expect(key).toBe('directory:heartbeat');
+          expect(key).toBe('{directory}:heartbeat');
           calls.push(['get']);
           return pipeline;
         },
@@ -81,7 +82,12 @@ const record = (status = 'active') => JSON.stringify({ status, storageServer: 'c
 describe('Valkey tenant directory', () => {
   it('connects lazily, with a short command timeout', () => {
     const { state } = setup();
-    expect(state.options).toMatchObject({ host: 'valkey', lazyConnect: true, commandTimeout: 500 });
+    expect(state.options).toMatchObject({
+      host: 'valkey',
+      lazyConnect: true,
+      commandTimeout: 500,
+      enableOfflineQueue: false,
+    });
   });
 
   it('reads a record on every call', async () => {
@@ -190,7 +196,7 @@ describe('Valkey tenant directory', () => {
 
     const other = setup();
     other.state.heartbeat = null;
-    await expect(other.directory.start()).rejects.toThrow(/directory:heartbeat/);
+    await expect(other.directory.start()).rejects.toThrow(/\{directory\}:heartbeat/);
     expect(state.status).toBe('ready');
   });
 

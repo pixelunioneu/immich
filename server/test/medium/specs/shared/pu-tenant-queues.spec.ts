@@ -94,7 +94,7 @@ describe('shared API: job queues per tenant', () => {
   /** Every key but the tenant directory, which the harness writes as its controller would. */
   const queueKeys = async () => {
     const keys = await redis.keys('*');
-    return keys.filter((key) => !key.startsWith('directory:'));
+    return keys.filter((key) => !key.startsWith('{directory}:'));
   };
 
   const count = (tenant: 'alpha' | 'beta', state: 'waiting' | 'failed') =>

@@ -39,10 +39,19 @@ export const parseTenantRecord = (name: string, json: string): TenantRecord => {
   return Object.freeze({ name, ...RecordSchema.parse(JSON.parse(json)) });
 };
 
+/**
+The directory's keys. The braces put both in one hash slot, so one pipeline reads both and the
+controller can swap in a complete hash with RENAME, also on a clustered Valkey.
+*/
+export const directoryKeys = (prefix: string) => ({
+  tenants: `{${prefix}}:tenants`,
+  heartbeat: `{${prefix}}:heartbeat`,
+});
+
 export interface ValkeyTenantDirectoryOptions {
   /** The connection; `lazyConnect` and `commandTimeout` are set here. */
   connection: RedisOptions;
-  /** Keys are `<prefix>:tenants` (a hash, one field per tenant) and `<prefix>:heartbeat`. */
+  /** Keys are `{<prefix>}:tenants` (a hash, one field per tenant) and `{<prefix>}:heartbeat`. */
   prefix: string;
   /** The directory is out of date once the writer's heartbeat is older than this. */
   maxStaleMs: number;
@@ -52,13 +61,15 @@ export interface ValkeyTenantDirectoryOptions {
   commandTimeoutMs?: number;
   /** A record that does not parse. The tenant is treated as unknown. */
   onInvalid?: (name: string, error: unknown) => void;
+  /** A connection error. Requests are refused meanwhile; ioredis reconnects by itself. */
+  onConnectionError?: (error: Error) => void;
   /** Called when the directory goes stale or comes back, not on every request. */
   onStaleChange?: (stale: boolean, heartbeatAgeMs: number | null) => void;
   now?: () => number;
   /** Test seam. */
   createClient?: (
     options: RedisOptions,
-  ) => Pick<Redis, 'connect' | 'get' | 'pipeline' | 'quit' | 'disconnect' | 'status'>;
+  ) => Pick<Redis, 'connect' | 'get' | 'pipeline' | 'quit' | 'disconnect' | 'status' | 'on'>;
 }
 
 /**
@@ -83,9 +94,13 @@ export class ValkeyTenantDirectory implements TenantDirectory {
       ...options.connection,
       lazyConnect: true,
       commandTimeout: options.commandTimeoutMs ?? 500,
+      // While the connection is down a request is refused at once instead of waiting in a queue.
+      enableOfflineQueue: false,
     });
-    this.tenantsKey = `${options.prefix}:tenants`;
-    this.heartbeatKey = `${options.prefix}:heartbeat`;
+    this.client.on('error', (error: Error) => options.onConnectionError?.(error));
+    const keys = directoryKeys(options.prefix);
+    this.tenantsKey = keys.tenants;
+    this.heartbeatKey = keys.heartbeat;
   }
 
   /** Connects, and stops start-up when the directory has never been written. */

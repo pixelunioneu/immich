@@ -101,12 +101,17 @@ header), events from a worker (from the channel), activation checks.
 A controller outside this process keeps the directory on the Valkey that `REDIS_*` points at
 (same database index):
 
-- `<prefix>:tenants`: a hash with one field per tenant name. The value is the tenant's record
+- `{<prefix>}:tenants`: a hash with one field per tenant name. The value is the tenant's record
   as JSON: `{ "status": "active", "storageServer": "...", "version": "...", "quotaGb": null }`.
   `quotaGb` may be left out. A record without `storageServer` or `version` is refused as being
   on another cell or version.
-- `<prefix>:heartbeat`: the time in epoch milliseconds the controller last knew the directory
-  to be complete. It refreshes it well within `PU_SHARED_DIRECTORY_MAX_STALE_SECONDS`.
+- `{<prefix>}:heartbeat`: the time in epoch milliseconds the controller last knew the directory
+  to be complete. It refreshes it well within `PU_SHARED_DIRECTORY_MAX_STALE_SECONDS`, and only while it
+  is in sync with its source: a heartbeat says the records are current, not that the controller
+  is alive.
+
+The braces keep both keys in one hash slot, so the API reads them in one pipeline and the
+controller can replace the whole hash with `RENAME`, also on a clustered Valkey.
 
 The API reads a tenant's record and the heartbeat on every request, in one round trip, so a
 change counts from the next request on. A shared API does not start while the heartbeat is
