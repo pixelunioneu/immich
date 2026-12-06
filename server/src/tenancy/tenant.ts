@@ -3,16 +3,14 @@ import { isTenantName } from 'src/tenancy/shared-settings.js';
 /** What the platform knows about a tenant. Where it comes from is the directory's business. */
 export interface TenantRecord {
   name: string;
-  /** Only `active` tenants are served. */
+  /** Served only when it is one of the serving statuses (`PU_SHARED_SERVING_STATUSES`). */
   status: string;
-  /** The storage server the tenant's files are on; a shared API serves exactly one. */
-  storageServer: string;
-  /** The server version the tenant's database has been migrated to. */
-  version: string;
+  /** The storage server the tenant's files are on; a shared API serves exactly one. Missing: refused. */
+  storageServer?: string;
+  /** The server version the tenant's database has been migrated to. Missing: refused. */
+  version?: string;
   /** Upload quota in GB, or null for none. */
   quotaGb: number | null;
-  /** Whether the tenant signs in through the identity provider. */
-  idp: boolean;
 }
 
 /**

@@ -35,7 +35,7 @@ A worker is treated as untrusted by the shared API. It can only speak for its ow
 `tenant.middleware.ts` runs before anything else. The tenant is the one label in front of
 `PU_SHARED_BASE_DOMAIN` in the raw `Host` header (never a forwarded-host header). The name is
 looked up in the tenant directory and the tenant is activated (`tenant-registry.ts`): its
-record must be active, on this cell and on this server version, its directory must be there,
+record must have a serving status, be on this cell and on this server version, its directory must be there,
 and the activation checks must pass (database identity, storage markers, schema, media
 location, config and secrets). A tenant that is refused gets 404, 421 or 503 with a body that
 does not say why. `/api/server/ping` is answered before any of this, for health probes.
@@ -50,7 +50,7 @@ header), events from a worker (from the channel), activation checks.
 | part | files | what it does |
 |---|---|---|
 | settings | `shared-settings.ts`, `shared-mode.ts` | parse and validate `PU_SHARED_*`; anything ambiguous stops start-up |
-| tenants | `tenant.ts`, `tenant-directory.ts`, `tenant-registry.ts` | the tenant record (interface plus a file-backed directory), activation, refusals |
+| tenants | `tenant.ts`, `tenant-directory.ts`, `tenant-registry.ts` | the tenant record, the directory on Valkey it is read from, activation, refusals |
 | database | `database/` | one Kysely object that hands each query the pool of the tenant in context; a pool per tenant, connected as the tenant's role, checked, closed when idle |
 | storage | `storage/` | stored paths (`/data/...`) are turned into file access inside the tenant's directory; see `contained-fs.ts` for the symbolic link rules |
 | config | `config/` | a tenant's system config is the template file (`IMMICH_CONFIG_FILE`) with the tenant's record laid over it; in the `oauth` section `{tenant}` and `{secret:<name>}` are filled in per tenant |
@@ -76,7 +76,10 @@ header), events from a worker (from the channel), activation checks.
 | variable | default | meaning |
 |---|---|---|
 | `PU_SHARED_BASE_DOMAIN` | required | tenants are `<tenant>.<base domain>` |
-| `PU_SHARED_TENANT_FILE` | required | JSON file with the tenant records |
+| `PU_SHARED_DIRECTORY_PREFIX` | `directory` | the tenant directory's keys on Valkey; must differ from `PU_SHARED_KEY_PREFIX` |
+| `PU_SHARED_DIRECTORY_MAX_STALE_SECONDS` | 600 | every tenant is refused once the directory's heartbeat is older |
+| `PU_SHARED_DIRECTORY_USERNAME`, `PU_SHARED_DIRECTORY_PASSWORD` | the `REDIS_*` user | a Valkey user that may only read the directory |
+| `PU_SHARED_SERVING_STATUSES` | `active,trialing,past_due` | record statuses that are served; any other is refused |
 | `PU_SHARED_CELL` | required | the storage server this process serves; other tenants are refused |
 | `IMMICH_CONFIG_FILE` | required | the config template |
 | `DB_VECTOR_EXTENSION` | required | must be set explicitly in shared mode |
@@ -93,17 +96,34 @@ header), events from a worker (from the channel), activation checks.
 | `PU_SHARED_KEY_PREFIX` | `tenant` | first part of every key and channel on the shared Valkey |
 | `PU_SHARED_MAX_ACTIVE_TENANTS` | 1024 | tenants that keep their caches at once |
 
-The tenant file: `{ "tenants": { "<name>": { "status": "active", "storageServer": "...",
-"version": "...", "quotaGb": null, "idp": false } } }`. It is read again when it changes.
+## The tenant directory
+
+A controller outside this process keeps the directory on the Valkey that `REDIS_*` points at
+(same database index):
+
+- `<prefix>:tenants`: a hash with one field per tenant name. The value is the tenant's record
+  as JSON: `{ "status": "active", "storageServer": "...", "version": "...", "quotaGb": null }`.
+  `quotaGb` may be left out. A record without `storageServer` or `version` is refused as being
+  on another cell or version.
+- `<prefix>:heartbeat`: the time in epoch milliseconds the controller last knew the directory
+  to be complete. It refreshes it well within `PU_SHARED_DIRECTORY_MAX_STALE_SECONDS`.
+
+The API reads a tenant's record and the heartbeat on every request, in one round trip, so a
+change counts from the next request on. A shared API does not start while the heartbeat is
+missing. It refuses every tenant (503) while Valkey does not answer, or while the heartbeat is
+missing or too old. A record that does not parse is treated as unknown (404).
 
 ## What has to be true around the process
 
-The code keeps tenants apart inside the process. Three things outside it have to hold as well:
+The code keeps tenants apart inside the process. Four things outside it have to hold as well:
 
 - The database login of the shared API can become each tenant's role and nothing more, and a
   tenant's role can only use that tenant's database.
 - The shared Valkey limits each worker to its own keys and channels (`tenant:{<name>}:*`).
   Without that, the prefix is a convention and not a boundary.
+- Only the directory's controller can write the directory's keys. The shared API's directory
+  user can only read them, and workers cannot reach them at all: a tenant that could write its
+  own record could move itself to another cell or unsuspend itself.
 - A shared API runs on Linux. Elsewhere the file access rules are checked but can be raced.
 
 ## Tests

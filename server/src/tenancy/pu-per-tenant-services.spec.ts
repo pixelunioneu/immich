@@ -27,7 +27,6 @@ const shared = () => {
     PU_SHARED_API: 'true',
     PU_SHARED_MAX_ACTIVE_TENANTS: '8',
     PU_SHARED_BASE_DOMAIN: 'shared.test',
-    PU_SHARED_TENANT_FILE: '/nonexistent/tenants.json',
     PU_SHARED_CELL: 'cell1',
     PU_SHARED_MEDIA_ROOT_TEMPLATE: '/nonexistent/{tenant}',
     IMMICH_CONFIG_FILE: '/nonexistent/config.yaml',

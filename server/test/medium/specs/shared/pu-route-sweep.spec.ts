@@ -38,7 +38,7 @@ describe('shared API: sweep of all parameterless GET routes', () => {
   let harness: SharedHarness;
 
   beforeAll(async () => {
-    harness = await startSharedApi({ valkey: true });
+    harness = await startSharedApi();
     for (const name of ['alpha', 'beta']) {
       const tenant = harness.tenants[name];
       await seedUser(tenant, {

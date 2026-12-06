@@ -33,7 +33,6 @@ describe('shared API: per-tenant secrets in the config', () => {
 
     harness = await startSharedApi({
       tenants: ['alpha', 'beta', 'nosecret'],
-      records: { alpha: { idp: true }, beta: { idp: true }, nosecret: { idp: true } },
       configTemplate: TEMPLATE,
       env: { PU_SHARED_SECRETS_DIR: secretsDir },
     });

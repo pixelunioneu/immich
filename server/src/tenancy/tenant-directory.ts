@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { Redis, type RedisOptions } from 'ioredis';
 import z from 'zod';
 import { isTenantName } from 'src/tenancy/shared-settings.js';
 import type { TenantRecord } from 'src/tenancy/tenant.js';
@@ -7,86 +6,173 @@ import type { TenantRecord } from 'src/tenancy/tenant.js';
 /**
 PixelUnion: where a shared API learns which tenants exist.
 
-The interface is the seam. Today's implementation reads a file; a control-plane API or a
-cluster resource can replace it without the rest of the server noticing. Whatever backs it,
-`get` is called on every request and has to be cheap, and an unknown name is `undefined`,
-never a guess.
+`get` is called on every request. An unknown name is `undefined`, never a guess. When the
+directory cannot answer, or its answer may be out of date, `get` throws
+{@link TenantDirectoryUnavailableError} and the tenant is refused.
 */
 export interface TenantDirectory {
   get(name: string): Promise<TenantRecord | undefined>;
 }
 
-const RecordSchema = z.object({
-  status: z.string().min(1),
-  storageServer: z.string().min(1),
-  version: z.string().min(1),
-  quotaGb: z.number().nonnegative().nullable().default(null),
-  idp: z.boolean().default(false),
-});
-
-const FileSchema = z.object({ tenants: z.record(z.string(), RecordSchema) });
-
-export const parseTenantFile = (contents: string): Map<string, TenantRecord> => {
-  const { tenants } = FileSchema.parse(JSON.parse(contents));
-  const records = new Map<string, TenantRecord>();
-  for (const [name, record] of Object.entries(tenants)) {
-    if (!isTenantName(name)) {
-      throw new Error(`Invalid tenant name in tenant file: ${JSON.stringify(name)}`);
-    }
-    records.set(name, Object.freeze({ name, ...record }));
+export class TenantDirectoryUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(`Tenant directory unavailable: ${message}`, options);
+    this.name = 'TenantDirectoryUnavailableError';
   }
-  return records;
-};
+}
 
 /**
-A JSON file: `{ "tenants": { "<name>": { "status", "storageServer", "version", "quotaGb", "idp" } } }`.
-
-Read once at start, where a broken file stops the process, and re-read when its modification
-time changes. A broken file later on is reported and the last good contents stay in use:
-losing every tenant at once because of a half-written file would be the worse failure.
+One tenant's record as the directory stores it. A record without a storage server or a version
+is kept, and refused when it is resolved: it belongs to no cell and no build.
 */
-export class FileTenantDirectory implements TenantDirectory {
-  private records: Map<string, TenantRecord>;
-  private loadedMtimeMs: number;
-  private checkedAt = 0;
-  private refreshing?: Promise<void>;
+export const RecordSchema = z.object({
+  status: z.string().min(1),
+  storageServer: z.string().min(1).optional(),
+  version: z.string().min(1).optional(),
+  quotaGb: z.number().nonnegative().nullable().default(null),
+});
 
-  constructor(
-    private path: string,
-    private options: { recheckMs?: number; onError?: (error: unknown) => void } = {},
-  ) {
-    this.records = parseTenantFile(readFileSync(path, 'utf8'));
-    this.loadedMtimeMs = 0;
+export const parseTenantRecord = (name: string, json: string): TenantRecord => {
+  if (!isTenantName(name)) {
+    throw new Error(`Invalid tenant name in the directory: ${JSON.stringify(name)}`);
+  }
+  return Object.freeze({ name, ...RecordSchema.parse(JSON.parse(json)) });
+};
+
+export interface ValkeyTenantDirectoryOptions {
+  /** The connection; `lazyConnect` and `commandTimeout` are set here. */
+  connection: RedisOptions;
+  /** Keys are `<prefix>:tenants` (a hash, one field per tenant) and `<prefix>:heartbeat`. */
+  prefix: string;
+  /** The directory is out of date once the writer's heartbeat is older than this. */
+  maxStaleMs: number;
+  /** How many records keep their identity; the registry's activation cache is no larger. */
+  maxRecords: number;
+  /** One Valkey round trip may take this long before the tenant is refused. */
+  commandTimeoutMs?: number;
+  /** A record that does not parse. The tenant is treated as unknown. */
+  onInvalid?: (name: string, error: unknown) => void;
+  /** Called when the directory goes stale or comes back, not on every request. */
+  onStaleChange?: (stale: boolean, heartbeatAgeMs: number | null) => void;
+  now?: () => number;
+  /** Test seam. */
+  createClient?: (
+    options: RedisOptions,
+  ) => Pick<Redis, 'connect' | 'get' | 'pipeline' | 'quit' | 'disconnect' | 'status'>;
+}
+
+/**
+The directory a controller keeps in Valkey: a hash with one JSON record per tenant, and a
+heartbeat the controller refreshes while it is in sync.
+
+Valkey is asked on every request, so a suspension or a move counts from the next request on.
+The registry keeps a tenant's activation only while the directory hands back the same record
+object, so a record is parsed once and the same frozen object is returned while its JSON is
+unchanged.
+*/
+export class ValkeyTenantDirectory implements TenantDirectory {
+  private client: ReturnType<NonNullable<ValkeyTenantDirectoryOptions['createClient']>>;
+  private records = new Map<string, { json: string; record: TenantRecord }>();
+  private stale = false;
+  private readonly tenantsKey: string;
+  private readonly heartbeatKey: string;
+
+  constructor(private options: ValkeyTenantDirectoryOptions) {
+    const create = options.createClient ?? ((connection: RedisOptions) => new Redis(connection));
+    this.client = create({
+      ...options.connection,
+      lazyConnect: true,
+      commandTimeout: options.commandTimeoutMs ?? 500,
+    });
+    this.tenantsKey = `${options.prefix}:tenants`;
+    this.heartbeatKey = `${options.prefix}:heartbeat`;
+  }
+
+  /** Connects, and stops start-up when the directory has never been written. */
+  async start(timeoutMs = 10_000): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timed out connecting to the tenant directory')), timeoutMs);
+    });
+    try {
+      if (this.client.status === 'wait') {
+        await Promise.race([this.client.connect(), timeout]);
+      }
+      const heartbeat = await Promise.race([this.client.get(this.heartbeatKey), timeout]);
+      if (heartbeat === null) {
+        throw new Error(`the tenant directory has no ${this.heartbeatKey}: is its controller running?`);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async close(): Promise<void> {
+    try {
+      await this.client.quit();
+    } catch {
+      this.client.disconnect();
+    }
   }
 
   async get(name: string): Promise<TenantRecord | undefined> {
-    await this.refresh();
-    return this.records.get(name);
-  }
-
-  private refresh(): Promise<void> {
-    const recheckMs = this.options.recheckMs ?? 1000;
-    if (Date.now() - this.checkedAt < recheckMs) {
-      return Promise.resolve();
-    }
-    // One reload at a time; everyone who arrives meanwhile waits for the same one.
-    this.refreshing ??= this.reload().finally(() => {
-      this.checkedAt = Date.now();
-      this.refreshing = undefined;
-    });
-    return this.refreshing;
-  }
-
-  private async reload(): Promise<void> {
+    let results: [Error | null, unknown][] | null;
     try {
-      const { mtimeMs } = await stat(this.path);
-      if (mtimeMs === this.loadedMtimeMs) {
-        return;
-      }
-      this.records = parseTenantFile(await readFile(this.path, 'utf8'));
-      this.loadedMtimeMs = mtimeMs;
+      results = await this.client.pipeline().hget(this.tenantsKey, name).get(this.heartbeatKey).exec();
     } catch (error) {
-      this.options.onError?.(error);
+      throw new TenantDirectoryUnavailableError('Valkey did not answer', { cause: error });
+    }
+    if (!results || results.some(([error]) => error)) {
+      const error = results?.find(([error]) => error)?.[0];
+      throw new TenantDirectoryUnavailableError('Valkey did not answer', { cause: error });
+    }
+
+    const [[, json], [, heartbeat]] = results;
+    this.checkHeartbeat(heartbeat);
+
+    if (typeof json !== 'string') {
+      this.records.delete(name);
+      return undefined;
+    }
+
+    const known = this.records.get(name);
+    if (known && known.json === json) {
+      // Most recently used last, so the oldest is the first to go.
+      this.records.delete(name);
+      this.records.set(name, known);
+      return known.record;
+    }
+
+    let record: TenantRecord;
+    try {
+      record = parseTenantRecord(name, json);
+    } catch (error) {
+      this.records.delete(name);
+      this.options.onInvalid?.(name, error);
+      return undefined;
+    }
+    this.records.delete(name);
+    this.records.set(name, { json, record });
+    while (this.records.size > this.options.maxRecords) {
+      const oldest = this.records.keys().next().value as string;
+      this.records.delete(oldest);
+    }
+    return record;
+  }
+
+  private checkHeartbeat(value: unknown) {
+    const now = (this.options.now ?? Date.now)();
+    const at = typeof value === 'string' ? Number(value) : NaN;
+    const age = Number.isFinite(at) ? now - at : null;
+    const stale = age === null || age > this.options.maxStaleMs;
+    if (stale !== this.stale) {
+      this.stale = stale;
+      this.options.onStaleChange?.(stale, age);
+    }
+    if (stale) {
+      throw new TenantDirectoryUnavailableError(
+        age === null ? 'no heartbeat from its controller' : `last heartbeat ${Math.round(age / 1000)}s ago`,
+      );
     }
   }
 }

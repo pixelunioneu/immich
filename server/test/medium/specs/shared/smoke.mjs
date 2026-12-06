@@ -64,7 +64,6 @@ const logs = join(dir, 'logs');
 mkdirSync(logs);
 const mediaLocation = join(dir, 'data');
 const mediaRoot = (tenant) => join(dir, 'media', 'cell1', tenant);
-const tenantFile = join(dir, 'tenants.json');
 const configFile = join(dir, 'config.yaml');
 const buildData = join(dir, 'build');
 mkdirSync(buildData);
@@ -167,18 +166,13 @@ process.on('exit', cleanup);
 process.on('SIGINT', () => process.exit(130));
 
 const serverVersion = JSON.parse(readFileSync(join(serverDir, 'package.json'), 'utf8')).version;
-const writeTenants = (names) =>
-  writeFileSync(
-    tenantFile,
-    JSON.stringify({
-      tenants: Object.fromEntries(
-        names.map((name) => [
-          name,
-          { status: 'active', storageServer: 'cell1', version: serverVersion, quotaGb: null, idp: false },
-        ]),
-      ),
-    }),
-  );
+// The tenant directory, written the way its controller writes it: one hash and a heartbeat.
+const writeTenants = (names) => {
+  const record = JSON.stringify({ status: 'active', storageServer: 'cell1', version: serverVersion, quotaGb: null });
+  valkey('del', 'directory:tenants');
+  valkey('hset', 'directory:tenants', ...names.flatMap((name) => [name, record]));
+  valkey('set', 'directory:heartbeat', String(Date.now()));
+};
 
 const baseEnv = {
   PATH: process.env.PATH,
@@ -410,7 +404,8 @@ try {
   const apiEnv = {
     PU_SHARED_API: 'true',
     PU_SHARED_BASE_DOMAIN: BASE,
-    PU_SHARED_TENANT_FILE: tenantFile,
+    // No controller refreshes the heartbeat in this run.
+    PU_SHARED_DIRECTORY_MAX_STALE_SECONDS: '86400',
     PU_SHARED_CELL: 'cell1',
     PU_SHARED_DB_NAME_TEMPLATE: 'smoke_{tenant}',
     PU_SHARED_DB_ROLE_TEMPLATE: 'smoke_role_{tenant}',
@@ -540,7 +535,8 @@ try {
     total: keys.length,
     alpha: keys.filter((key) => key.startsWith('tenant:{alpha}:')).length,
     beta: keys.filter((key) => key.startsWith('tenant:{beta}:')).length,
-    other: keys.filter((key) => !/^tenant:\{(alpha|beta)\}:/.test(key)),
+    directory: keys.filter((key) => key.startsWith('directory:')).toSorted(),
+    other: keys.filter((key) => !/^tenant:\{(alpha|beta)\}:/.test(key) && !key.startsWith('directory:')),
   };
   for (const socket of Object.values(sockets)) {
     socket.close();

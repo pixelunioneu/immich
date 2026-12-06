@@ -1,5 +1,6 @@
 import { createPostgres } from '@immich/sql-tools';
 import type { INestApplication } from '@nestjs/common';
+import { Redis } from 'ioredis';
 import { Kysely, sql } from 'kysely';
 import { PostgresJSDialect } from 'kysely-postgres-js';
 import { createHash, randomBytes } from 'node:crypto';
@@ -43,27 +44,35 @@ export interface SharedTenant {
 export interface SharedHarness {
   app: INestApplication;
   port: number;
-  /** Set when the harness was started with `valkey: true`. */
-  valkey?: { host: string; port: number };
+  /** The Valkey the server uses for its tenant directory, queues and events. */
+  valkey: { host: string; port: number };
   tenants: Record<string, SharedTenant>;
   directory: string;
   loginUrl: (database: string) => string;
   adminUrl: (database: string) => string;
   names: { database: (tenant: string) => string; role: (tenant: string) => string; login: string };
-  writeTenantFile: (records: Record<string, Partial<TenantFileRecord>>) => void;
+  /** Replaces the whole tenant directory, as its controller would, and refreshes the heartbeat. */
+  writeDirectory: (records: Record<string, Partial<DirectoryRecord>>) => Promise<void>;
+  /** Sets one tenant's record, or removes it with `null`. */
+  setRecord: (name: string, record: Partial<DirectoryRecord> | null) => Promise<void>;
+  /** Sets the controller's heartbeat to `at` (epoch ms), or removes it with `null`. */
+  setHeartbeat: (at: number | null) => Promise<void>;
   request: (options: RequestOptions) => Promise<Response>;
   /** One socket, requests strictly in the order given: the next one is written when the previous is answered. */
   keepAliveAgent: () => http.Agent;
   close: () => Promise<void>;
 }
 
-export interface TenantFileRecord {
+export interface DirectoryRecord {
   status: string;
-  storageServer: string;
-  version: string;
+  storageServer?: string;
+  version?: string;
   quotaGb: number | null;
-  idp: boolean;
 }
+
+/** Where the tests and the server agree the directory is: the default `PU_SHARED_DIRECTORY_PREFIX`. */
+export const DIRECTORY_TENANTS_KEY = 'directory:tenants';
+export const DIRECTORY_HEARTBEAT_KEY = 'directory:heartbeat';
 
 export interface RequestOptions {
   host: string;
@@ -97,10 +106,8 @@ export const startSharedApi = async (
   options: {
     tenants?: string[];
     env?: Record<string, string>;
-    /** Extra tenants in the tenant file that get no database or media root. */
-    records?: Record<string, Partial<TenantFileRecord>>;
-    /** Start a Valkey for this harness and point the server at it. */
-    valkey?: boolean;
+    /** Extra tenants in the directory that get no database or media root. */
+    records?: Record<string, Partial<DirectoryRecord>>;
     configTemplate?: string;
     /** Leave the storage folders of the tenants without marker files, like a volume that is not mounted. */
     markers?: false;
@@ -169,42 +176,45 @@ export const startSharedApi = async (
   }
   await admin.end();
 
-  const tenantFile = join(directory, 'tenants.json');
+  const configFile = join(directory, 'config.yaml');
+  writeFileSync(configFile, options.configTemplate ?? 'machineLearning:\n  enabled: false\n');
+
+  const valkeyContainer: StartedTestContainer = await new GenericContainer(VALKEY_IMAGE)
+    .withExposedPorts(6379)
+    .withWaitStrategy(Wait.forLogMessage(/Ready to accept connections/))
+    .start();
+  const valkey = { host: valkeyContainer.getHost(), port: valkeyContainer.getMappedPort(6379) };
+
+  // The directory is written the way its controller writes it: a hash and a heartbeat.
+  const controller = new Redis({ host: valkey.host, port: valkey.port });
   const { serverVersion } = await import('src/constants.js');
-  const defaults = (): TenantFileRecord => ({
+  const defaults = (): DirectoryRecord => ({
     status: 'active',
     storageServer: CELL,
     version: serverVersion.toString(),
     quotaGb: null,
-    idp: false,
   });
-  const writeTenantFile = (records: Record<string, Partial<TenantFileRecord>>) => {
-    const all: Record<string, TenantFileRecord> = {};
-    for (const [name, record] of Object.entries(records)) {
-      all[name] = { ...defaults(), ...record };
-    }
-    writeFileSync(tenantFile, JSON.stringify({ tenants: all }));
+  const setHeartbeat = async (at: number | null) => {
+    await (at === null ? controller.del(DIRECTORY_HEARTBEAT_KEY) : controller.set(DIRECTORY_HEARTBEAT_KEY, String(at)));
   };
-  writeTenantFile({ ...Object.fromEntries(tenantNames.map((name) => [name, {}])), ...options.records });
-
-  const configFile = join(directory, 'config.yaml');
-  writeFileSync(configFile, options.configTemplate ?? 'machineLearning:\n  enabled: false\n');
-
-  let valkeyContainer: StartedTestContainer | undefined;
-  let valkey: { host: string; port: number } | undefined;
-  if (options.valkey) {
-    valkeyContainer = await new GenericContainer(VALKEY_IMAGE)
-      .withExposedPorts(6379)
-      .withWaitStrategy(Wait.forLogMessage(/Ready to accept connections/))
-      .start();
-    valkey = { host: valkeyContainer.getHost(), port: valkeyContainer.getMappedPort(6379) };
-  }
+  const setRecord = async (name: string, record: Partial<DirectoryRecord> | null) => {
+    await (record === null
+      ? controller.hdel(DIRECTORY_TENANTS_KEY, name)
+      : controller.hset(DIRECTORY_TENANTS_KEY, name, JSON.stringify({ ...defaults(), ...record })));
+  };
+  const writeDirectory = async (records: Record<string, Partial<DirectoryRecord>>) => {
+    await controller.del(DIRECTORY_TENANTS_KEY);
+    for (const [name, record] of Object.entries(records)) {
+      await setRecord(name, record);
+    }
+    await setHeartbeat(Date.now());
+  };
+  await writeDirectory({ ...Object.fromEntries(tenantNames.map((name) => [name, {}])), ...options.records });
 
   const port = await freePort();
   const env: Record<string, string> = {
     PU_SHARED_API: 'true',
     PU_SHARED_BASE_DOMAIN: BASE_DOMAIN,
-    PU_SHARED_TENANT_FILE: tenantFile,
     PU_SHARED_CELL: CELL,
     DB_VECTOR_EXTENSION: 'vectorchord',
     PU_SHARED_DB_NAME_TEMPLATE: names.database('{tenant}'),
@@ -218,7 +228,8 @@ export const startSharedApi = async (
     // On purpose: the login URL names the first tenant's database. If anything took the
     // database from the URL instead of from the tenant, every tenant would land there.
     DB_URL: loginUrl(names.database(tenantNames[0])),
-    ...(valkey && { REDIS_HOSTNAME: valkey.host, REDIS_PORT: String(valkey.port) }),
+    REDIS_HOSTNAME: valkey.host,
+    REDIS_PORT: String(valkey.port),
     ...options.env,
   };
   const saved: Record<string, string | undefined> = {};
@@ -302,7 +313,8 @@ export const startSharedApi = async (
     }
     clearEnvCache();
     rmSync(directory, { recursive: true, force: true });
-    await valkeyContainer?.stop();
+    await controller.quit();
+    await valkeyContainer.stop();
   };
 
   return {
@@ -314,7 +326,9 @@ export const startSharedApi = async (
     loginUrl,
     adminUrl,
     names,
-    writeTenantFile,
+    writeDirectory,
+    setRecord,
+    setHeartbeat,
     request,
     keepAliveAgent,
     close,

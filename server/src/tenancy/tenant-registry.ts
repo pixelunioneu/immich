@@ -74,8 +74,13 @@ export class TenantRegistry {
     }
 
     // Read on every request: a tenant that was suspended or moved a moment ago is refused
-    // now, not when some cache expires.
-    const record = await this.options.directory.get(name);
+    // now, not when some cache expires. A directory that cannot answer refuses everyone.
+    let record: TenantRecord | undefined;
+    try {
+      record = await this.options.directory.get(name);
+    } catch (error) {
+      throw new TenantRefusedError(503, 'directory_unavailable', { cause: error });
+    }
     if (!record) {
       this.entries.delete(name);
       throw new TenantRefusedError(404, 'unknown');
@@ -106,7 +111,7 @@ export class TenantRegistry {
     const { settings, keyPrefix, serverVersion } = this.options;
     const fs = this.options.fs ?? defaultFs;
 
-    if (record.status !== 'active') {
+    if (!settings.servingStatuses.has(record.status)) {
       throw new TenantRefusedError(503, 'not_active');
     }
     if (record.storageServer !== settings.cell) {

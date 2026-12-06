@@ -1,6 +1,6 @@
 import { parseSharedSettings } from 'src/tenancy/shared-settings.js';
 import { currentTenant } from 'src/tenancy/tenant-context.js';
-import { parseTenantFile } from 'src/tenancy/tenant-directory.js';
+import { TenantDirectoryUnavailableError, parseTenantRecord } from 'src/tenancy/tenant-directory.js';
 import { TenantRefusedError, TenantRegistry } from 'src/tenancy/tenant-registry.js';
 import type { TenantRecord } from 'src/tenancy/tenant.js';
 
@@ -8,7 +8,6 @@ const settings = parseSharedSettings(
   {
     PU_SHARED_API: true,
     PU_SHARED_BASE_DOMAIN: 'example.test',
-    PU_SHARED_TENANT_FILE: '/etc/tenants.json',
     PU_SHARED_CELL: 'cell1',
     PU_SHARED_DB_NAME_TEMPLATE: 'db-{tenant}',
     PU_SHARED_DB_ROLE_TEMPLATE: 'role-{tenant}',
@@ -26,7 +25,6 @@ const record = (name: string, overrides: Partial<TenantRecord> = {}): TenantReco
     storageServer: 'cell1',
     version: '1.2.3',
     quotaGb: 10,
-    idp: true,
     ...overrides,
   });
 
@@ -77,14 +75,35 @@ describe('tenant registry', () => {
     ['an invalid name', '../alpha', 404, 'invalid_name'],
     ['a tenant of another cell', 'elsewhere', 421, 'other_cell'],
     ['a tenant on another version', 'older', 421, 'other_version'],
+    ['a tenant without a storage server', 'nowhere', 421, 'other_cell'],
+    ['a tenant without a version', 'unversioned', 421, 'other_version'],
     ['a tenant that is not active', 'paused', 503, 'not_active'],
+    ['a tenant in maintenance', 'maintained', 503, 'not_active'],
   ])('refuses %s', async (_name, tenant, status, reason) => {
     const { registry } = setup([
       record('elsewhere', { storageServer: 'cell2' }),
       record('older', { version: '1.2.2' }),
-      record('paused', { status: 'suspended' }),
+      record('nowhere', { storageServer: undefined }),
+      record('unversioned', { version: undefined }),
+      record('paused', { status: 'canceled' }),
+      record('maintained', { status: 'maintenance' }),
     ]);
     expect(await refusal(registry.resolve(tenant))).toMatchObject({ status, reason });
+  });
+
+  it.each(['active', 'trialing', 'past_due'])('serves a tenant that is %s', async (status) => {
+    const { registry } = setup([record('alpha', { status })]);
+    await expect(registry.resolve('alpha')).resolves.toMatchObject({ name: 'alpha' });
+  });
+
+  it('refuses every tenant while the directory cannot answer', async () => {
+    const failing = new TenantRegistry({
+      settings,
+      keyPrefix: 'tenant',
+      serverVersion: '1.2.3',
+      directory: { get: () => Promise.reject(new TenantDirectoryUnavailableError('stale')) },
+    });
+    expect(await refusal(failing.resolve('alpha'))).toMatchObject({ status: 503, reason: 'directory_unavailable' });
   });
 
   it('refuses a tenant whose storage is not there', async () => {
@@ -120,7 +139,7 @@ describe('tenant registry', () => {
   it('refuses at once when the record changes to something it does not serve', async () => {
     const { registry, map } = setup([record('alpha')]);
     await registry.resolve('alpha');
-    map.set('alpha', record('alpha', { status: 'suspended' }));
+    map.set('alpha', record('alpha', { status: 'unpaid' }));
     expect(await refusal(registry.resolve('alpha'))).toMatchObject({ reason: 'not_active' });
     map.delete('alpha');
     expect(await refusal(registry.resolve('alpha'))).toMatchObject({ reason: 'unknown' });
@@ -150,27 +169,31 @@ describe('tenant registry', () => {
   });
 });
 
-describe('tenant file', () => {
-  it('reads records and fills the optional fields', () => {
-    const records = parseTenantFile(
-      JSON.stringify({ tenants: { alpha: { status: 'active', storageServer: 'cell1', version: '1.2.3' } } }),
-    );
-    expect(records.get('alpha')).toEqual({
+describe('directory record', () => {
+  it('reads a record and fills the optional fields', () => {
+    expect(
+      parseTenantRecord('alpha', JSON.stringify({ status: 'active', storageServer: 'cell1', version: '1.2.3' })),
+    ).toEqual({ name: 'alpha', status: 'active', storageServer: 'cell1', version: '1.2.3', quotaGb: null });
+  });
+
+  it('keeps a record without a storage server or a version, to be refused later', () => {
+    expect(parseTenantRecord('alpha', JSON.stringify({ status: 'active' }))).toEqual({
       name: 'alpha',
       status: 'active',
-      storageServer: 'cell1',
-      version: '1.2.3',
       quotaGb: null,
-      idp: false,
     });
   });
 
   it.each([
-    ['an invalid tenant name', { tenants: { 'Al/pha': { status: 'active', storageServer: 'c', version: '1' } } }],
-    ['a record without a version', { tenants: { alpha: { status: 'active', storageServer: 'c' } } }],
-    ['a negative quota', { tenants: { alpha: { status: 'active', storageServer: 'c', version: '1', quotaGb: -1 } } }],
-    ['no tenants key', {}],
-  ])('refuses %s', (_name, contents) => {
-    expect(() => parseTenantFile(JSON.stringify(contents))).toThrow();
+    ['an invalid tenant name', 'Al/pha', { status: 'active' }],
+    ['a record without a status', 'alpha', { storageServer: 'c', version: '1' }],
+    ['an empty storage server', 'alpha', { status: 'active', storageServer: '' }],
+    ['a negative quota', 'alpha', { status: 'active', quotaGb: -1 }],
+  ])('refuses %s', (_name, name, contents) => {
+    expect(() => parseTenantRecord(name, JSON.stringify(contents))).toThrow();
+  });
+
+  it('refuses what is not JSON', () => {
+    expect(() => parseTenantRecord('alpha', '{')).toThrow();
   });
 });

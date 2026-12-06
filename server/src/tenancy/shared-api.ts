@@ -11,7 +11,8 @@ import { isSharedApi } from 'src/tenancy/shared-mode.js';
 import { storageCheck } from 'src/tenancy/storage/storage-check.js';
 import { TenantMediaRepository } from 'src/tenancy/storage/tenant-media.repository.js';
 import { TenantStorageRepository } from 'src/tenancy/storage/tenant-storage.repository.js';
-import { FileTenantDirectory, TenantDirectory } from 'src/tenancy/tenant-directory.js';
+import { TenantDirectoryLifecycle } from 'src/tenancy/tenant-directory-lifecycle.js';
+import { ValkeyTenantDirectory } from 'src/tenancy/tenant-directory.js';
 import { TenantRegistry } from 'src/tenancy/tenant-registry.js';
 
 /**
@@ -25,7 +26,7 @@ plus the Nest providers that swap the tenant-aware repositories in.
 export interface SharedApi {
   registry: TenantRegistry;
   pools: TenantPools;
-  directory: TenantDirectory;
+  directory: ValkeyTenantDirectory;
   kyselyConfig: KyselyConfig;
   /** Appended to the API module's providers; a later provider replaces an earlier one. */
   providers: Provider[];
@@ -55,8 +56,22 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
     throw new Error('Shared mode: DB_VECTOR_EXTENSION must be set');
   }
 
-  const directory = new FileTenantDirectory(settings.tenantFile, {
-    onError: (error) => console.error('Shared mode: could not reload the tenant file, keeping the last one:', error),
+  const directory = new ValkeyTenantDirectory({
+    connection: {
+      ...env.redis,
+      ...(settings.directory.username && { username: settings.directory.username }),
+      ...(settings.directory.password && { password: settings.directory.password }),
+    },
+    prefix: settings.directory.prefix,
+    maxStaleMs: settings.directory.maxStaleSeconds * 1000,
+    maxRecords: settings.maxActiveTenants,
+    onInvalid: (name, error) => console.error(`Shared mode: the directory record of ${name} is invalid:`, error),
+    onStaleChange: (stale, ageMs) =>
+      stale
+        ? console.error(
+            `Shared mode: the tenant directory is stale (heartbeat ${ageMs === null ? 'missing' : `${Math.round(ageMs / 1000)}s old`}); refusing every tenant`,
+          )
+        : console.warn('Shared mode: the tenant directory is current again'),
   });
 
   const pools = new TenantPools({ connection: env.database.config, settings: settings.database, onNotice });
@@ -79,6 +94,8 @@ export const createSharedApi = ({ env, serverVersion, log, onNotice }: SharedApi
     kyselyConfig: getTenantKyselyConfig(pools, log),
     providers: [
       { provide: TenantRegistry, useValue: registry },
+      { provide: ValkeyTenantDirectory, useValue: directory },
+      TenantDirectoryLifecycle,
       { provide: TenantPools, useValue: pools },
       TenantActivation,
       { provide: StorageRepository, useClass: TenantStorageRepository },

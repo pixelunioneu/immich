@@ -61,7 +61,6 @@ describe.runIf(process.env.PU_MEASURE)('shared API: measurements', () => {
   beforeAll(async () => {
     harness = await startSharedApi({
       tenants: names,
-      valkey: true,
       env: {
         PU_SHARED_DB_CONNECTION_IDLE_SECONDS: '2',
         PU_SHARED_DB_POOL_IDLE_SECONDS: '4',

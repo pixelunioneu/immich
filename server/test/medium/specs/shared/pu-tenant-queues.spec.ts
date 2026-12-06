@@ -68,7 +68,7 @@ describe('shared API: job queues per tenant', () => {
   };
 
   beforeAll(async () => {
-    harness = await startSharedApi({ valkey: true });
+    harness = await startSharedApi();
     jobs = harness.app.get(JobRepository);
     const registry = harness.app.get(TenantRegistry);
     alpha = await registry.resolve('alpha');
@@ -83,11 +83,19 @@ describe('shared API: job queues per tenant', () => {
 
   beforeEach(async () => {
     await redis.flushall();
+    // The flush takes the tenant directory with it; put it back as its controller would.
+    await harness.writeDirectory({ alpha: {}, beta: {} });
   });
 
   afterEach(async () => {
     await Promise.all(workers.splice(0).map((worker) => worker.close(true)));
   });
+
+  /** Every key but the tenant directory, which the harness writes as its controller would. */
+  const queueKeys = async () => {
+    const keys = await redis.keys('*');
+    return keys.filter((key) => !key.startsWith('directory:'));
+  };
 
   const count = (tenant: 'alpha' | 'beta', state: 'waiting' | 'failed') =>
     (tenant === 'alpha' ? inAlpha : inBeta)(() => jobs.getJobCounts(QUEUE)).then((counts) => counts[state]);
@@ -115,7 +123,7 @@ describe('shared API: job queues per tenant', () => {
       await inAlpha(() => jobs.queue(CHECK));
       await inBeta(() => jobs.queue(CHECK));
 
-      const keys = await redis.keys('*');
+      const keys = await queueKeys();
       expect(keys.length).toBeGreaterThan(0);
       for (const key of keys) {
         expect(key).toMatch(/^tenant:\{(alpha|beta)\}:bull:/);
@@ -210,7 +218,7 @@ describe('shared API: job queues per tenant', () => {
       for (const call of calls) {
         await expect(Promise.try(call)).rejects.toThrow(/No tenant in context/);
       }
-      expect(await redis.keys('*')).toEqual([]);
+      expect(await queueKeys()).toEqual([]);
     });
   });
 
@@ -287,7 +295,7 @@ describe('shared API: job queues per tenant', () => {
     let smallBeta: Tenant;
 
     beforeAll(async () => {
-      small = await startSharedApi({ valkey: true, env: { PU_SHARED_MAX_ACTIVE_TENANTS: '1' } });
+      small = await startSharedApi({ env: { PU_SHARED_MAX_ACTIVE_TENANTS: '1' } });
       smallJobs = small.app.get(JobRepository);
       const registry = small.app.get(TenantRegistry);
       smallAlpha = await registry.resolve('alpha');

@@ -1,7 +1,7 @@
 import { fillTenantPlaceholders, tenantConfigPartial } from 'src/tenancy/config/tenant-config.js';
 import type { Tenant } from 'src/tenancy/tenant.js';
 
-const tenant = (name: string, record: { quotaGb: number | null; idp: boolean }) =>
+const tenant = (name: string, record: { quotaGb: number | null }) =>
   ({ name, externalDomain: `https://${name}.example.test`, record }) as unknown as Tenant;
 
 const template = {
@@ -11,26 +11,26 @@ const template = {
 
 describe('tenant config', () => {
   it('lays the tenant over the template', () => {
-    expect(tenantConfigPartial(template, tenant('alpha', { quotaGb: 50, idp: true }))).toEqual({
+    expect(tenantConfigPartial(template, tenant('alpha', { quotaGb: 50 }))).toEqual({
       server: { externalDomain: 'https://alpha.example.test', loginPageMessage: 'hello', uploadQuotaGb: 50 },
       oauth: { enabled: true, clientId: 'client' },
     });
   });
 
-  it('leaves the identity provider out for a tenant without one', () => {
-    const partial = tenantConfigPartial(template, tenant('beta', { quotaGb: null, idp: false })) as any;
-    expect(partial.oauth).toBeUndefined();
+  it('keeps the identity provider of the template for every tenant', () => {
+    const partial = tenantConfigPartial(template, tenant('beta', { quotaGb: null })) as any;
+    expect(partial.oauth).toEqual({ enabled: true, clientId: 'client' });
     expect(partial.server.uploadQuotaGb).toBeNull();
   });
 
   it('never changes the template', () => {
     const before = structuredClone(template);
-    tenantConfigPartial(template, tenant('alpha', { quotaGb: 50, idp: false }));
+    tenantConfigPartial(template, tenant('alpha', { quotaGb: 50 }));
     expect(template).toEqual(before);
   });
 
   it('works on an empty template', () => {
-    expect(tenantConfigPartial(null, tenant('alpha', { quotaGb: 1, idp: true }))).toEqual({
+    expect(tenantConfigPartial(null, tenant('alpha', { quotaGb: 1 }))).toEqual({
       server: { externalDomain: 'https://alpha.example.test', uploadQuotaGb: 1 },
     });
   });
@@ -54,7 +54,7 @@ describe('tenant placeholders', () => {
         scope: 'openid email profile',
       },
     };
-    await fillTenantPlaceholders(partial, tenant('alpha', { quotaGb: 1, idp: true }), secrets);
+    await fillTenantPlaceholders(partial, tenant('alpha', { quotaGb: 1 }), secrets);
     expect(partial.oauth).toEqual({
       enabled: true,
       issuerUrl: 'https://idp.example/realms/alpha',
@@ -68,15 +68,15 @@ describe('tenant placeholders', () => {
     const template = { oauth: { clientSecret: '{secret:oauth-client-secret}', issuerUrl: 'https://idp/{tenant}' } };
     const alpha = structuredClone(template);
     const beta = structuredClone(template);
-    await fillTenantPlaceholders(alpha, tenant('alpha', { quotaGb: 1, idp: true }), secrets);
-    await fillTenantPlaceholders(beta, tenant('beta', { quotaGb: 1, idp: true }), secrets);
+    await fillTenantPlaceholders(alpha, tenant('alpha', { quotaGb: 1 }), secrets);
+    await fillTenantPlaceholders(beta, tenant('beta', { quotaGb: 1 }), secrets);
     expect(alpha.oauth).toEqual({ clientSecret: 'secret-of-alpha', issuerUrl: 'https://idp/alpha' });
     expect(beta.oauth).toEqual({ clientSecret: 'secret-of-beta', issuerUrl: 'https://idp/beta' });
   });
 
   it('fails when a secret is not there, instead of leaving the placeholder or an empty value', async () => {
     const partial = { oauth: { clientSecret: '{secret:missing}' } };
-    await expect(fillTenantPlaceholders(partial, tenant('alpha', { quotaGb: 1, idp: true }), secrets)).rejects.toThrow(
+    await expect(fillTenantPlaceholders(partial, tenant('alpha', { quotaGb: 1 }), secrets)).rejects.toThrow(
       'no secret missing',
     );
   });
@@ -87,16 +87,12 @@ describe('tenant placeholders', () => {
       notifications: { smtp: { transport: { password: '{secret:oauth-client-secret}' } } },
     };
     const before = structuredClone(partial);
-    await fillTenantPlaceholders(partial, tenant('alpha', { quotaGb: 1, idp: true }), secrets);
+    await fillTenantPlaceholders(partial, tenant('alpha', { quotaGb: 1 }), secrets);
     expect(partial).toEqual(before);
   });
 
   it('does nothing without an oauth section', async () => {
-    await expect(
-      fillTenantPlaceholders({}, tenant('alpha', { quotaGb: 1, idp: true }), secrets),
-    ).resolves.toBeUndefined();
-    await expect(
-      fillTenantPlaceholders(null, tenant('alpha', { quotaGb: 1, idp: true }), secrets),
-    ).resolves.toBeUndefined();
+    await expect(fillTenantPlaceholders({}, tenant('alpha', { quotaGb: 1 }), secrets)).resolves.toBeUndefined();
+    await expect(fillTenantPlaceholders(null, tenant('alpha', { quotaGb: 1 }), secrets)).resolves.toBeUndefined();
   });
 });

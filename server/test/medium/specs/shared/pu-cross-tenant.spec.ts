@@ -20,11 +20,11 @@ describe('shared API: two tenants in one process', () => {
   beforeAll(async () => {
     harness = await startSharedApi({
       records: {
-        // In the tenant file, but with no database behind it.
+        // In the directory, but with no database behind it.
         nodb: {},
         elsewhere: { storageServer: 'cell2' },
         older: { version: '0.0.1' },
-        paused: { status: 'suspended' },
+        paused: { status: 'canceled' },
       },
     });
 

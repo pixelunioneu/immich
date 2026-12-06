@@ -1,5 +1,5 @@
 import { load as loadYaml } from 'js-yaml';
-import { cloneDeep, set, unset } from 'lodash-es';
+import { cloneDeep, set } from 'lodash-es';
 import { readFile } from 'node:fs/promises';
 import type { SystemConfig } from 'src/dtos/config.dto.js';
 import { tenantSecrets, type TenantSecrets } from 'src/tenancy/secrets/tenant-secrets.js';
@@ -73,11 +73,6 @@ export const tenantConfigPartial = (templatePartial: unknown, tenant: Tenant): u
 
   set(partial, 'server.externalDomain', tenant.externalDomain);
   set(partial, 'server.uploadQuotaGb', tenant.record.quotaGb);
-
-  if (!tenant.record.idp) {
-    // Without the identity provider the tenant falls back to the defaults, which have it off.
-    unset(partial, 'oauth');
-  }
 
   return partial;
 };

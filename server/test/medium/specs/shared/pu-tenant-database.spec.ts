@@ -49,7 +49,7 @@ describe('shared API: database guards', () => {
 
   const tenant = (name: string, overrides: Partial<{ database: string; role: string }> = {}) => ({
     name,
-    record: { name, status: 'active', storageServer: 'cell1', version: '0', quotaGb: null, idp: false },
+    record: { name, status: 'active', storageServer: 'cell1', version: '0', quotaGb: null },
     database: harness.names.database(name),
     role: harness.names.role(name),
     mediaRoot: '/nowhere',

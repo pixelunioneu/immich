@@ -23,7 +23,11 @@ export interface SharedSettingsInput {
   PU_SHARED_API?: boolean;
   PU_SHARED_WORKER?: boolean;
   PU_SHARED_BASE_DOMAIN?: string;
-  PU_SHARED_TENANT_FILE?: string;
+  PU_SHARED_DIRECTORY_PREFIX?: string;
+  PU_SHARED_DIRECTORY_MAX_STALE_SECONDS?: number;
+  PU_SHARED_DIRECTORY_USERNAME?: string;
+  PU_SHARED_DIRECTORY_PASSWORD?: string;
+  PU_SHARED_SERVING_STATUSES?: string;
   PU_SHARED_CELL?: string;
   PU_SHARED_DB_NAME_TEMPLATE?: string;
   PU_SHARED_DB_ROLE_TEMPLATE?: string;
@@ -44,8 +48,18 @@ export interface SharedSettingsInput {
 export interface SharedApiSettings {
   /** Apex domain tenants live under: `<tenant>.<baseDomain>`. */
   baseDomain: string;
-  /** File the tenant directory is read from. */
-  tenantFile: string;
+  /** The tenant directory on Valkey, written by a controller outside this process. */
+  directory: {
+    /** Keys are `<prefix>:tenants` and `<prefix>:heartbeat`. */
+    prefix: string;
+    /** Every tenant is refused once the controller's heartbeat is older than this. */
+    maxStaleSeconds: number;
+    /** Valkey user that may only read the directory; the `REDIS_*` user when unset. */
+    username: string | null;
+    password: string | null;
+  };
+  /** Record statuses that are served; any other status is refused. */
+  servingStatuses: ReadonlySet<string>;
   /** The storage server this process serves. Tenants on another one are refused. */
   cell: string;
   /** System config every tenant starts from; the tenant record is laid over it. */
@@ -98,6 +112,7 @@ export const isTenantName = (value: unknown): value is string =>
   typeof value === 'string' && TENANT_NAME_PATTERN.test(value);
 
 const KEY_PREFIX_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const STATUS_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 // A DNS name with at least one label; a tenant is exactly one label in front of it.
 const BASE_DOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // Database and role names are quoted when used, but keep them to what a name can sanely be.
@@ -241,9 +256,33 @@ export const parseSharedSettings = (dto: SharedSettingsInput, { workers }: { wor
       fail('PU_SHARED_DB_MAX_CONNECTIONS must be at least PU_SHARED_DB_POOL_SIZE');
     }
 
+    // The directory must not sit under the tenants' prefix: a worker may write its own keys
+    // there, and must never be able to write its own record.
+    const directoryPrefix = dto.PU_SHARED_DIRECTORY_PREFIX || 'directory';
+    if (!KEY_PREFIX_PATTERN.test(directoryPrefix)) {
+      fail('PU_SHARED_DIRECTORY_PREFIX must be lowercase letters, digits, "-" or "_"');
+    }
+    if (directoryPrefix === keyPrefix) {
+      fail('PU_SHARED_DIRECTORY_PREFIX must differ from PU_SHARED_KEY_PREFIX');
+    }
+
+    const servingStatuses = (dto.PU_SHARED_SERVING_STATUSES ?? 'active,trialing,past_due')
+      .split(',')
+      .map((status) => status.trim())
+      .filter((status) => status.length > 0);
+    if (servingStatuses.length === 0 || servingStatuses.some((status) => !STATUS_PATTERN.test(status))) {
+      fail('PU_SHARED_SERVING_STATUSES must be a comma-separated list of lowercase statuses');
+    }
+
     api = {
       baseDomain,
-      tenantFile: required('PU_SHARED_TENANT_FILE', dto.PU_SHARED_TENANT_FILE),
+      directory: {
+        prefix: directoryPrefix,
+        maxStaleSeconds: dto.PU_SHARED_DIRECTORY_MAX_STALE_SECONDS ?? 600,
+        username: dto.PU_SHARED_DIRECTORY_USERNAME || null,
+        password: dto.PU_SHARED_DIRECTORY_PASSWORD || null,
+      },
+      servingStatuses: new Set(servingStatuses),
       cell: required('PU_SHARED_CELL', dto.PU_SHARED_CELL),
       configTemplateFile: required('IMMICH_CONFIG_FILE', dto.IMMICH_CONFIG_FILE),
       database: {

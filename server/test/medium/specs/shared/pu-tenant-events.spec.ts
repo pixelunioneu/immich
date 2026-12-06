@@ -83,7 +83,7 @@ describe('shared API: live events per tenant', () => {
   const clients: Client[] = [];
 
   beforeAll(async () => {
-    harness = await startSharedApi({ valkey: true });
+    harness = await startSharedApi();
     for (const name of ['alpha', 'beta']) {
       await seedUser(harness.tenants[name], { id: USER_ID, email: EMAIL, name: `user-of-${name}`, apiKey: API_KEY });
     }

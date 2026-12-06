@@ -12,7 +12,6 @@ import { tenantFromHost } from 'src/tenancy/tenant.js';
 const api = {
   PU_SHARED_API: true,
   PU_SHARED_BASE_DOMAIN: 'Example.Test',
-  PU_SHARED_TENANT_FILE: '/etc/tenants.json',
   PU_SHARED_CELL: 'cell1',
   PU_SHARED_MEDIA_ROOT_TEMPLATE: '/srv/{storageServer}/{tenant}/files',
   IMMICH_CONFIG_FILE: '/etc/config.yaml',
@@ -37,12 +36,13 @@ describe('shared mode settings', () => {
       database: { nameTemplate: '{tenant}', roleTemplate: '{tenant}' },
       storage: { rootTemplate: '/srv/{storageServer}/{tenant}/files', mediaLocation: '/data' },
       secretsDir: null,
+      directory: { prefix: 'directory', maxStaleSeconds: 600, username: null, password: null },
+      servingStatuses: new Set(['active', 'trialing', 'past_due']),
     });
   });
 
   it.each([
     ['PU_SHARED_BASE_DOMAIN', undefined],
-    ['PU_SHARED_TENANT_FILE', undefined],
     ['PU_SHARED_CELL', undefined],
     ['PU_SHARED_MEDIA_ROOT_TEMPLATE', undefined],
     ['IMMICH_CONFIG_FILE', undefined],
@@ -61,8 +61,28 @@ describe('shared mode settings', () => {
     ['a base domain with a path', { PU_SHARED_BASE_DOMAIN: 'example.test/x' }],
     ['a key prefix with a brace', { PU_SHARED_KEY_PREFIX: 't{' }],
     ['a connection ceiling below one pool', { PU_SHARED_DB_MAX_CONNECTIONS: 1, PU_SHARED_DB_POOL_SIZE: 4 }],
+    ['a directory prefix with a colon', { PU_SHARED_DIRECTORY_PREFIX: 'a:b' }],
+    ['the directory under the tenant prefix', { PU_SHARED_DIRECTORY_PREFIX: 'tenant' }],
+    ['no serving statuses', { PU_SHARED_SERVING_STATUSES: ' , ' }],
+    ['a serving status with a space', { PU_SHARED_SERVING_STATUSES: 'active,past due' }],
   ])('refuses %s', (_name, override) => {
     expect(() => parseSharedSettings({ ...api, ...override }, apiWorkers)).toThrow(/Invalid shared mode settings/);
+  });
+
+  it('reads the directory and the serving statuses', () => {
+    const { api: settings } = parseSharedSettings(
+      {
+        ...api,
+        PU_SHARED_DIRECTORY_PREFIX: 'dir',
+        PU_SHARED_DIRECTORY_MAX_STALE_SECONDS: 60,
+        PU_SHARED_DIRECTORY_USERNAME: 'reader',
+        PU_SHARED_DIRECTORY_PASSWORD: 'pw',
+        PU_SHARED_SERVING_STATUSES: ' active , grace ',
+      },
+      apiWorkers,
+    );
+    expect(settings?.directory).toEqual({ prefix: 'dir', maxStaleSeconds: 60, username: 'reader', password: 'pw' });
+    expect([...settings!.servingStatuses]).toEqual(['active', 'grace']);
   });
 
   it('only lets the API worker run shared', () => {
