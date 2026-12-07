@@ -20,7 +20,7 @@
     type Migration,
     type MigratorConfig,
   } from '#lib/services/pu-migrator.service.ts';
-  import { migrationUploadStore } from '#lib/stores/migration-upload.ts';
+  import { MigrationUploadState, migrationUploadStore } from '#lib/stores/migration-upload.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { Alert, Button, Icon, LoadingSpinner, modalManager, toastManager } from '@immich/ui';
   import { mdiAlertCircle, mdiCheckCircle, mdiInformationOutline } from '@mdi/js';
@@ -69,7 +69,16 @@
   });
 
   const shouldPoll = $derived(migration?.status === PENDING || migration?.status === RUNNING);
-  const canStart = $derived(!!migration && migration.status === CONCEPT && (migration.uploads?.length ?? 0) > 0);
+  // Files still waiting or uploading would arrive after the migration started (the server refuses them then,
+  // and the migration runs without them). Start waits until the queue is empty.
+  const remainingUploads = migrationUploadStore.remainingUploads;
+  const uploadsInFlight = $derived($remainingUploads > 0);
+  const failedUploads = $derived(
+    $migrationUploadStore.filter((item) => item.state === MigrationUploadState.ERROR).length,
+  );
+  const canStart = $derived(
+    !!migration && migration.status === CONCEPT && (migration.uploads?.length ?? 0) > 0 && !uploadsInFlight,
+  );
   const canCancel = $derived(!!migration && (migration.status === PENDING || migration.status === RUNNING));
 
   const formatBytes = (bytes: number | null | undefined): string => {
@@ -217,6 +226,15 @@
   const handleStart = async (force = false) => {
     if (!canStart) {
       return;
+    }
+    // `force` is the second click after the storage warning; the failed-uploads question was asked on the first.
+    if (!force && failedUploads > 0) {
+      const confirmed = await modalManager.showDialog({
+        prompt: $t('google_photos_migration_start_with_failed_confirm', { values: { count: failedUploads } }),
+      });
+      if (!confirmed) {
+        return;
+      }
     }
     startInProgress = true;
     error = null;
@@ -445,6 +463,11 @@
                 {$t('google_photos_migration_delete')}
               </Button>
             </div>
+            {#if uploadsInFlight}
+              <p class="text-sm text-immich-fg/75 dark:text-immich-dark-fg/75" role="status">
+                {$t('google_photos_migration_start_wait_uploads')}
+              </p>
+            {/if}
           {/if}
         {:else}
           <div class="rounded-2xl border border-gray-200 dark:border-subtle p-4 bg-subtle">
