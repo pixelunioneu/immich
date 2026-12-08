@@ -75,12 +75,18 @@ function describeUploadError(error: unknown, limits: UploadLimits): string {
   if (isConnectionLost(error)) {
     return $t('google_photos_migration_upload_connection_lost');
   }
+  if (error instanceof PuReauthRequiredError) {
+    return $t('google_photos_migration_reauth_required');
+  }
 
   const status = statusOf(error);
   const detail = detailOf(error).toLowerCase();
 
+  // Only reached after a retry with a freshly refreshed token, so the session is fine and the migrator
+  // refused the token itself (for example when it cannot fetch the signing keys). Logging in again would
+  // not help and would only loop.
   if (status === 401) {
-    return $t('google_photos_migration_reauth_required');
+    return $t('google_photos_migration_upload_server_error');
   }
   if (status === 409) {
     return $t('google_photos_migration_upload_already_started');
@@ -179,7 +185,9 @@ async function uploadMigrationFile(
       return uploadMigrationFile(file, itemId, options, retryOn401, false);
     }
 
-    if (error instanceof PuReauthRequiredError || statusOf(error) === 401) {
+    // Only a failed token refresh means the session is gone. A 401 after the retry above came with a fresh
+    // token, so it is a server-side refusal: show it on the file instead of sending the user to log in.
+    if (error instanceof PuReauthRequiredError) {
       options.onReauthRequired?.();
     }
 

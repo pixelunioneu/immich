@@ -210,17 +210,18 @@ describe('pu-migration-uploader', () => {
       expect(items()[0].state).toBe(MigrationUploadState.DONE);
     });
 
-    it('asks for reauth after a second 401 instead of retrying again', async () => {
+    it('shows a server error after a second 401 instead of asking to log in again', async () => {
+      // The retry used a freshly refreshed token, so logging in again would not help and would loop.
       FakeXhr.outcomes.push(respond(401, 'Unauthorized'), respond(401, 'Unauthorized'), respond(401, 'Unauthorized'));
       const onReauthRequired = vi.fn();
 
       await enqueueMigrationUploads({ files: [takeout()], onReauthRequired });
 
       expect(uploads()).toHaveLength(2);
-      expect(onReauthRequired).toHaveBeenCalledTimes(1);
+      expect(onReauthRequired).not.toHaveBeenCalled();
       expect(items()[0]).toMatchObject({
         state: MigrationUploadState.ERROR,
-        error: 'google_photos_migration_reauth_required',
+        error: 'google_photos_migration_upload_server_error',
       });
     });
 
@@ -232,7 +233,10 @@ describe('pu-migration-uploader', () => {
 
       expect(onReauthRequired).toHaveBeenCalledTimes(1);
       expect(uploads()).toHaveLength(0);
-      expect(items()[0].state).toBe(MigrationUploadState.ERROR);
+      expect(items()[0]).toMatchObject({
+        state: MigrationUploadState.ERROR,
+        error: 'google_photos_migration_reauth_required',
+      });
     });
 
     it('maps a migrator error to a message instead of showing its raw detail', async () => {
