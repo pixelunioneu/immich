@@ -1,5 +1,6 @@
 import { PuReauthRequiredError } from '#lib/services/pu-email-change.ts';
 import {
+  MIGRATION_RECONNECT_DELAY_MS,
   enqueueMigrationUploads,
   formatMigrationUploadBytes,
   retryMigrationUpload,
@@ -86,10 +87,13 @@ class FakeXhr {
 }
 
 const respond =
-  (status: number, statusText: string): Outcome =>
+  (status: number, statusText: string, response?: unknown): Outcome =>
   (xhr) => {
     xhr.status = status;
     xhr.statusText = statusText;
+    if (response !== undefined) {
+      xhr.response = response;
+    }
     xhr.emit('load');
   };
 
@@ -117,6 +121,7 @@ describe('pu-migration-uploader', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -205,13 +210,19 @@ describe('pu-migration-uploader', () => {
       expect(items()[0].state).toBe(MigrationUploadState.DONE);
     });
 
-    it('does not retry a second 401', async () => {
+    it('shows a server error after a second 401 instead of asking to log in again', async () => {
+      // The retry used a freshly refreshed token, so logging in again would not help and would loop.
       FakeXhr.outcomes.push(respond(401, 'Unauthorized'), respond(401, 'Unauthorized'), respond(401, 'Unauthorized'));
+      const onReauthRequired = vi.fn();
 
-      await enqueueMigrationUploads({ files: [takeout()] });
+      await enqueueMigrationUploads({ files: [takeout()], onReauthRequired });
 
       expect(uploads()).toHaveLength(2);
-      expect(items()[0]).toMatchObject({ state: MigrationUploadState.ERROR, error: 'Unauthorized' });
+      expect(onReauthRequired).not.toHaveBeenCalled();
+      expect(items()[0]).toMatchObject({
+        state: MigrationUploadState.ERROR,
+        error: 'google_photos_migration_upload_server_error',
+      });
     });
 
     it('asks for reauth when no OIDC token is available', async () => {
@@ -222,10 +233,13 @@ describe('pu-migration-uploader', () => {
 
       expect(onReauthRequired).toHaveBeenCalledTimes(1);
       expect(uploads()).toHaveLength(0);
-      expect(items()[0].state).toBe(MigrationUploadState.ERROR);
+      expect(items()[0]).toMatchObject({
+        state: MigrationUploadState.ERROR,
+        error: 'google_photos_migration_reauth_required',
+      });
     });
 
-    it('shows the migrator error detail', async () => {
+    it('maps a migrator error to a message instead of showing its raw detail', async () => {
       // The migrator service reports its errors from the auth header lookup and wraps its own requests.
       vi.mocked(getMigrationUploadAuthHeader).mockRejectedValue(
         new MigratorApiError('Request failed: 413', 413, 'File too large'),
@@ -233,18 +247,101 @@ describe('pu-migration-uploader', () => {
 
       await enqueueMigrationUploads({ files: [takeout()] });
 
-      expect(items()[0]).toMatchObject({ state: MigrationUploadState.ERROR, error: 'File too large' });
+      expect(items()[0]).toMatchObject({
+        state: MigrationUploadState.ERROR,
+        error: 'google_photos_migration_file_too_large',
+      });
+    });
+
+    it.each([
+      [
+        409,
+        'Conflict',
+        'Migration can only be modified when status is Concept',
+        'google_photos_migration_upload_already_started',
+      ],
+      [400, 'Bad Request', 'Uploaded file is not a valid zip', 'google_photos_migration_upload_damaged'],
+      [400, 'Bad Request', 'Filename must match pattern: takeout-*.zip', 'google_photos_migration_invalid_filename'],
+      [400, 'Bad Request', 'Only zip files are accepted', 'google_photos_migration_invalid_filename'],
+      [413, 'Payload Too Large', 'Upload exceeds maximum size', 'google_photos_migration_file_too_large'],
+      [500, 'Internal Server Error', undefined, 'google_photos_migration_upload_server_error'],
+      [502, 'Bad Gateway', undefined, 'google_photos_migration_upload_server_error'],
+      [418, "I'm a teapot", undefined, 'google_photos_migration_upload_failed'],
+    ])('explains a %s (%s: %s) as %s', async (status, statusText, detail, message) => {
+      FakeXhr.outcomes.push(respond(status, statusText, detail === undefined ? null : { detail }));
+
+      await enqueueMigrationUploads({ files: [takeout()] });
+
+      expect(uploads()).toHaveLength(1);
+      expect(items()[0]).toMatchObject({ state: MigrationUploadState.ERROR, error: message });
+    });
+
+    it('retries once by itself after a dropped connection', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      FakeXhr.outcomes.push(networkError, respond(200, 'OK'));
+
+      const run = enqueueMigrationUploads({ files: [takeout()] });
+      await vi.waitFor(() => expect(items()[0]?.error).toBe('google_photos_migration_upload_retrying'));
+      expect(uploads()).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(MIGRATION_RECONNECT_DELAY_MS);
+      await run;
+
+      expect(uploads()).toHaveLength(2);
+      expect(items()[0]).toMatchObject({ state: MigrationUploadState.DONE, error: undefined });
+    });
+
+    it('explains a connection that drops twice, and does not retry a third time', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      FakeXhr.outcomes.push(networkError, networkError, respond(200, 'OK'));
+
+      const run = enqueueMigrationUploads({ files: [takeout()] });
+      await vi.waitFor(() => expect(items()[0]?.error).toBe('google_photos_migration_upload_retrying'));
+      await vi.advanceTimersByTimeAsync(MIGRATION_RECONNECT_DELAY_MS);
+      await run;
+
+      expect(uploads()).toHaveLength(2);
+      expect(items()[0]).toMatchObject({
+        state: MigrationUploadState.ERROR,
+        error: 'google_photos_migration_upload_connection_lost',
+      });
     });
 
     it('can retry a failed upload', async () => {
       const file = takeout();
-      FakeXhr.outcomes.push(networkError);
+      FakeXhr.outcomes.push(respond(500, 'Internal Server Error'));
       await enqueueMigrationUploads({ files: [file] });
       expect(items()[0].state).toBe(MigrationUploadState.ERROR);
 
       await retryMigrationUpload(file, items()[0].id, {});
 
+      expect(uploads()).toHaveLength(2);
       expect(items()[0]).toMatchObject({ state: MigrationUploadState.DONE, error: undefined });
+    });
+  });
+
+  describe('leaving the page', () => {
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      dispatchEvent(event);
+      return event;
+    };
+
+    it('asks before the tab closes while an upload runs', async () => {
+      let finish = () => {};
+      FakeXhr.outcomes.push((xhr) => {
+        finish = () => respond(200, 'OK')(xhr);
+      });
+
+      const run = enqueueMigrationUploads({ files: [takeout()] });
+      await vi.waitFor(() => expect(uploads()).toHaveLength(1));
+
+      expect(leave().defaultPrevented).toBe(true);
+
+      finish();
+      await run;
+
+      expect(leave().defaultPrevented).toBe(false);
     });
   });
 
