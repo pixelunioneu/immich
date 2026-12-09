@@ -871,6 +871,8 @@
   "delete": "Usuń",
   "delete_action_confirmation_message": "Jesteś pewien, że chcesz usunąć ten zasób? Ta czynność przeniesie zasób do kosza na serwerze i wyświetli komunikat z pytaniem, czy chcesz go usunąć lokalnie",
   "delete_action_prompt": "{count} usuniętych",
+  "delete_account": "Usuń konto",
+  "delete_account_subtitle": "Poproś o usunięcie konta PixelUnion",
   "delete_album": "Usuń album",
   "delete_api_key_prompt": "Czy na pewno chcesz usunąć ten klucz API?",
   "delete_dialog_alert": "Te elementy zostaną trwale usunięte z Immich i z Twojego urządzenia",

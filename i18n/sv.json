@@ -864,6 +864,8 @@
   "delete": "Radera",
   "delete_action_confirmation_message": "Är du säker på att du vill ta bort det här objektet? Den här åtgärden flyttar objektet till serverns papperskorg och frågar om du vill ta bort den lokalt",
   "delete_action_prompt": "{count} raderade",
+  "delete_account": "Radera konto",
+  "delete_account_subtitle": "Begär att ditt PixelUnion-konto raderas",
   "delete_album": "Ta bort album",
   "delete_api_key_prompt": "Är du säker på att du vill ta bort denna API-nyckel?",
   "delete_dialog_alert": "Dessa objekt kommer att raderas permanent från Immich och din enhet",
