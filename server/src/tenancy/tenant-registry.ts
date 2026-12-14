@@ -47,6 +47,14 @@ export interface TenantRegistryOptions {
   fs?: { realpath: (path: string) => Promise<string>; isDirectory: (path: string) => Promise<boolean> };
 }
 
+/**
+The refusals that say a tenant is not this process's to serve any more, as against a check that
+failed for a moment. Only these close a tenant's open sockets.
+*/
+const NOT_SERVABLE = new Set(['unknown', 'not_active', 'other_cell', 'other_version']);
+
+export type RefusedListener = (name: string, reason: string) => void;
+
 type Entry = { record: TenantRecord; tenant: Promise<Tenant>; refusedUntil?: number };
 
 const defaultFs = {
@@ -60,6 +68,7 @@ const defaultFs = {
 export class TenantRegistry {
   private entries = new Map<string, Entry>();
   private checks: ActivationCheck[] = [];
+  private refusedListeners = new Set<RefusedListener>();
 
   constructor(private options: TenantRegistryOptions) {}
 
@@ -68,10 +77,38 @@ export class TenantRegistry {
   }
 
   /**
+  Calls `listener` every time a tenant is refused because it is no longer this process's to
+  serve (removed, not serving, another cell or version). Returns the way to stop listening.
+  */
+  onRefused(listener: RefusedListener): () => void {
+    this.refusedListeners.add(listener);
+    return () => {
+      this.refusedListeners.delete(listener);
+    };
+  }
+
+  /**
   The tenant for a validated name, activated. Throws {@link TenantRefusedError} for a tenant
   this process does not serve, for whatever reason.
   */
   async resolve(name: string): Promise<Tenant> {
+    try {
+      return await this.lookup(name);
+    } catch (error) {
+      if (error instanceof TenantRefusedError && NOT_SERVABLE.has(error.reason)) {
+        for (const listener of this.refusedListeners) {
+          try {
+            listener(name, error.reason);
+          } catch {
+            // a listener must not change the answer
+          }
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async lookup(name: string): Promise<Tenant> {
     if (!isTenantName(name)) {
       throw new TenantRefusedError(404, 'invalid_name');
     }

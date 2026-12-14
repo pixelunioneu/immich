@@ -215,4 +215,55 @@ describe('directory record', () => {
   it('refuses what is not JSON', () => {
     expect(() => parseTenantRecord('alpha', '{')).toThrow();
   });
+
+  describe('telling who is refused', () => {
+    it.each([
+      ['removed', undefined, 'unknown'],
+      ['suspended', { status: 'suspended' }, 'not_active'],
+      ['moved to another cell', { storageServer: 'cell2' }, 'other_cell'],
+      ['moved to another version', { version: '9.9.9' }, 'other_version'],
+    ])('tells a listener when a tenant is %s, each time it is refused', async (_name, change, reason) => {
+      const { registry, map } = setup([record('alpha')]);
+      const seen: [string, string][] = [];
+      registry.onRefused((name, why) => seen.push([name, why]));
+      await registry.resolve('alpha');
+      expect(seen).toEqual([]);
+
+      if (change) {
+        map.set('alpha', record('alpha', change));
+      } else {
+        map.delete('alpha');
+      }
+      await refusal(registry.resolve('alpha'));
+      await refusal(registry.resolve('alpha'));
+      expect(seen).toEqual([
+        ['alpha', reason],
+        ['alpha', reason],
+      ]);
+    });
+
+    it('does not tell about a refusal that is a failure of the moment, or about a name that is no tenant', async () => {
+      const { registry, fs } = setup([record('alpha')]);
+      const listener = vi.fn();
+      registry.onRefused(listener);
+      fs.realpath.mockRejectedValue(new Error('gone'));
+      await refusal(registry.resolve('alpha'));
+      await refusal(registry.resolve('Not A Tenant'));
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('stops telling a listener that unsubscribed, and survives one that throws', async () => {
+      const { registry } = setup([]);
+      const failing = vi.fn(() => {
+        throw new Error('boom');
+      });
+      const quiet = vi.fn();
+      registry.onRefused(failing);
+      const off = registry.onRefused(quiet);
+      off();
+      await refusal(registry.resolve('alpha'));
+      expect(failing).toHaveBeenCalledTimes(1);
+      expect(quiet).not.toHaveBeenCalled();
+    });
+  });
 });

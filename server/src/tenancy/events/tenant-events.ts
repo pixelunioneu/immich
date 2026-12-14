@@ -28,5 +28,11 @@ export interface TenantEventsDeps {
 export interface SharedApiEventsDeps extends TenantEventsDeps {
   /** The socket.io server. Read when needed: it does not exist before the gateway starts. */
   server: () => Server | undefined;
-  registry: { resolve(name: string): Promise<Tenant> };
+  registry: {
+    resolve(name: string): Promise<Tenant>;
+    /** Calls back when a tenant stops being served here; returns the way to stop. */
+    onRefused(listener: (name: string, reason: string) => void): () => void;
+  };
+  /** How often the tenants with an open socket are checked again. Defaults to 5 seconds. */
+  socketCheckIntervalMs?: number;
 }

@@ -2,7 +2,7 @@ import type { ClientEventMap, ServerEvents } from 'src/repositories/websocket.re
 import { clientEventAction } from 'src/tenancy/events/client-events.js';
 import { DropLog, type TenantEventBus } from 'src/tenancy/events/event-bus.js';
 import { isRoomId, parseEventMessage, type TenantEventMessage } from 'src/tenancy/events/event-message.js';
-import { tenantRoom, tenantUserRoom } from 'src/tenancy/events/rooms.js';
+import { tenantOfRoom, tenantRoom, tenantUserRoom } from 'src/tenancy/events/rooms.js';
 import { API_TO_WORKER_EVENTS, WORKER_TO_API_EVENTS, isWorkerToApiEvent } from 'src/tenancy/events/server-events.js';
 import type { SharedApiEventsDeps, TenantEvents } from 'src/tenancy/events/tenant-events.js';
 import { apiEventChannelPattern, tenantEventChannel, tenantFromEventChannel } from 'src/tenancy/shared-settings.js';
@@ -21,8 +21,17 @@ Receiving: the tenant is the one named by the channel and nothing in the message
 about tenants. Messages are checked, filtered through the allowlists, and delivered to that
 tenant alone. A bad message is dropped and logged. It never throws out of here.
 */
+
+/** A socket must not outlive its tenant's eligibility by much more than this. */
+const DEFAULT_SOCKET_CHECK_INTERVAL_MS = 5000;
+/** Tenants checked at the same time, so that a sweep over many tenants does not flood the directory. */
+const SWEEP_CONCURRENCY = 16;
+
 export class SharedApiEvents implements TenantEvents {
   private drops: DropLog;
+  private stopListening?: () => void;
+  private sweeper?: NodeJS.Timeout;
+  private sweeping = false;
 
   constructor(
     private bus: TenantEventBus,
@@ -33,6 +42,16 @@ export class SharedApiEvents implements TenantEvents {
   }
 
   async start() {
+    // A socket stays open after its handshake, so a tenant that moves away, is suspended or is
+    // removed has to be sought out: the registry says so when a request notices, and a sweep
+    // makes it notice for tenants that have a socket and no requests. Every replica sweeps for
+    // its own sockets against the same directory, so no message between replicas is needed.
+    this.stopListening = this.deps.registry.onRefused((tenant) => this.disconnectTenant(tenant));
+    this.sweeper = setInterval(
+      () => void this.sweep(),
+      this.deps.socketCheckIntervalMs ?? DEFAULT_SOCKET_CHECK_INTERVAL_MS,
+    );
+    this.sweeper.unref();
     await this.bus.psubscribe(apiEventChannelPattern(this.keyPrefix), (channel, raw) => this.receive(channel, raw));
   }
 
@@ -63,7 +82,34 @@ export class SharedApiEvents implements TenantEvents {
   }
 
   async close() {
+    clearInterval(this.sweeper);
+    this.sweeper = undefined;
+    this.stopListening?.();
+    this.stopListening = undefined;
     await this.bus.close();
+  }
+
+  private disconnectTenant(tenant: string) {
+    this.deps.server()?.in(tenantRoom(tenant)).disconnectSockets(true);
+  }
+
+  /** Asks the registry about every tenant with an open socket; a refusal comes back through `onRefused`. */
+  private async sweep() {
+    const rooms = this.deps.server()?.sockets.adapter.rooms;
+    if (!rooms || this.sweeping) {
+      return;
+    }
+    this.sweeping = true;
+    try {
+      const tenants = [...rooms.keys()].map((room) => tenantOfRoom(room)).filter((name) => name !== undefined);
+      for (let i = 0; i < tenants.length; i += SWEEP_CONCURRENCY) {
+        await Promise.allSettled(
+          tenants.slice(i, i + SWEEP_CONCURRENCY).map((name) => this.deps.registry.resolve(name)),
+        );
+      }
+    } finally {
+      this.sweeping = false;
+    }
   }
 
   private send(tenant: string, event: string, room: string | undefined, data: unknown[]) {

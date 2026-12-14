@@ -25,3 +25,11 @@ export const tenantUserRoom = (tenant: string, id: string) => {
   }
   return `${tenantRoom(tenant)}:${id}`;
 };
+
+const TENANT_ROOM = /^t:([^:]+)$/;
+
+/** The tenant a room is the room of, or undefined for a user room or anything else. */
+export const tenantOfRoom = (room: string): string | undefined => {
+  const name = TENANT_ROOM.exec(room)?.[1];
+  return name !== undefined && isTenantName(name) ? name : undefined;
+};

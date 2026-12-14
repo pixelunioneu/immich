@@ -19,7 +19,17 @@ const setup = () => {
     close: vi.fn(() => Promise.resolve()),
   };
   const emitted: { room: string; event: string; args: unknown[] }[] = [];
+  const rooms = new Map<string, Set<string>>();
+  const disconnected: string[] = [];
   const server = {
+    sockets: { adapter: { rooms } },
+    in: (room: string) => ({
+      disconnectSockets: (close?: boolean) => {
+        if (close) {
+          disconnected.push(room);
+        }
+      },
+    }),
     to: (room: string) => ({
       emit: (event: string, ...args: unknown[]) => {
         emitted.push({ room, event, args });
@@ -31,11 +41,20 @@ const setup = () => {
   const resolve = vi.fn((name: string) =>
     name === 'nodb' ? Promise.reject(new Error('refused')) : Promise.resolve(tenant(name)),
   );
+  const refusedListeners = new Set<(name: string, reason: string) => void>();
+  const registry = {
+    resolve,
+    onRefused: (listener: (name: string, reason: string) => void) => {
+      refusedListeners.add(listener);
+      return () => refusedListeners.delete(listener);
+    },
+  };
   const events = new SharedApiEvents(bus as any, 'tenant', {
     logger,
     dispatch,
     server: () => server as any,
-    registry: { resolve },
+    registry,
+    socketCheckIntervalMs: 1000,
   });
   void events.start();
   return {
@@ -45,6 +64,13 @@ const setup = () => {
     logger,
     dispatch,
     resolve,
+    rooms,
+    disconnected,
+    refuse: (name: string, reason = 'other_cell') => {
+      for (const listener of refusedListeners) {
+        listener(name, reason);
+      }
+    },
     receive: (channel: string, message: unknown) =>
       handler(channel, typeof message === 'string' ? message : JSON.stringify(message)),
   };
@@ -300,6 +326,48 @@ describe('SharedApiEvents', () => {
         ),
       ).not.toThrow();
       await tick();
+    });
+  });
+
+  describe('sockets of a tenant that is no longer served', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('closes the sockets of a tenant the registry refuses, and only that tenant', () => {
+      const { events, refuse, disconnected } = setup();
+      refuse('alpha');
+      expect(disconnected).toEqual(['t:alpha']);
+    });
+
+    it('checks every tenant with an open socket again every interval, and closes what the registry refuses', async () => {
+      vi.useFakeTimers();
+      const { events, rooms, resolve, refuse, disconnected } = setup();
+      resolve.mockImplementation((name: string) => {
+        if (name === 'beta') {
+          refuse('beta', 'other_cell');
+          return Promise.reject(new Error('refused'));
+        }
+        return Promise.resolve(tenant(name));
+      });
+      // rooms of two tenants with sockets, one user room, and a bare id that is nobody's tenant
+      for (const room of ['t:alpha', 't:alpha:' + ID, 't:beta', ID, 'x']) {
+        rooms.set(room, new Set(['s1']));
+      }
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(resolve.mock.calls.map(([name]) => name).sort()).toEqual(['alpha', 'beta']);
+      expect(disconnected).toEqual(['t:beta']);
+      await events.close();
+      resolve.mockClear();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(resolve).not.toHaveBeenCalled();
+    });
+
+    it('stops listening to the registry once closed', async () => {
+      const { events, refuse, disconnected } = setup();
+      await events.close();
+      refuse('alpha');
+      expect(disconnected).toEqual([]);
     });
   });
 });
