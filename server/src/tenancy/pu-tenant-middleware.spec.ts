@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
-import { tenantMiddleware } from 'src/tenancy/tenant.middleware.js';
 import type { TenantRegistry } from 'src/tenancy/tenant-registry.js';
+import { tenantMiddleware } from 'src/tenancy/tenant.middleware.js';
 
 const run = (headers: Record<string, string>, rawHeaders: string[]) => {
   const resolve = vi.fn().mockRejectedValue(new Error('not reached'));
@@ -13,7 +13,11 @@ const run = (headers: Record<string, string>, rawHeaders: string[]) => {
     registry: { resolve } as unknown as TenantRegistry,
     onRefused,
   });
-  middleware({ method: 'GET', path: '/api/x', headers, rawHeaders } as unknown as Request, { status } as unknown as Response, next);
+  middleware(
+    { method: 'GET', path: '/api/x', headers, rawHeaders } as unknown as Request,
+    { status } as unknown as Response,
+    next,
+  );
   return { resolve, onRefused, status, next };
 };
 

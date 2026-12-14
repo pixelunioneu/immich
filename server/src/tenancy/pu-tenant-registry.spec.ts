@@ -76,7 +76,8 @@ describe('tenant registry', () => {
     const over = 'a'.repeat(59);
     const { registry } = setup([record(fits), record(over)]);
     await expect(registry.resolve(fits)).resolves.toMatchObject({ role: `role-${fits}`, database: `db-${fits}` });
-    expect((await refusal(registry.resolve(over))).reason).toBe('identifier_too_long');
+    const error = await refusal(registry.resolve(over));
+    expect(error.reason).toBe('identifier_too_long');
   });
 
   it.each([

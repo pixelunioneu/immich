@@ -89,7 +89,8 @@ describe('PixelUnion shared mode invariants', () => {
           /^(?:export )?const (\w+)(?: *:[^=]+)? = (?:new (?:Map|Set|WeakMap|AsyncLock|LRUMap|LRUCache)\b|\[\]|\{\}|Object\.create\()/,
         ),
         {
-          'src/decorators.ts: extraModels': 'filled by decorators at start-up for the API documentation, no tenant data',
+          'src/decorators.ts: extraModels':
+            'filled by decorators at start-up for the API documentation, no tenant data',
           'src/utils/mime-types.ts: possiblyAnimatedImageExtensions': 'constant',
           'src/utils/mime-types.ts: heifImageExtensions': 'constant',
           'src/utils/mime-types.ts: transparentCapableExtensions': 'constant',
@@ -120,7 +121,8 @@ describe('PixelUnion shared mode invariants', () => {
         'src/services/queue.service.ts: nightlyJobsLock':
           'a database lock; a shared API returns before taking it, next to a tenant its worker takes it',
         'src/services/library.service.ts: watchLibraries': 'library watching, microservices worker only',
-        'src/services/library.service.ts: lock': 'the library database lock, taken on ConfigInit of the microservices worker only',
+        'src/services/library.service.ts: lock':
+          'the library database lock, taken on ConfigInit of the microservices worker only',
         'src/services/transcoding.service.ts: cleanupInterval':
           'timer handle of the microservices worker, cleared on its shutdown',
         'src/services/notification.service.ts: albumUpdateEmailDelayMs': 'constant',
