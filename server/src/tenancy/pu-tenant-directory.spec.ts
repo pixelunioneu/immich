@@ -148,6 +148,40 @@ describe('Valkey tenant directory', () => {
     expect(onInvalid).toHaveBeenCalledTimes(2);
   });
 
+  it('reports an invalid record once per tenant and value, and keeps refusing it', async () => {
+    const { directory, state, onInvalid } = setup();
+    state.tenants.set('alpha', '{"status":');
+    for (let i = 0; i < 3; i++) {
+      await expect(directory.get('alpha')).resolves.toBeUndefined();
+    }
+    expect(onInvalid).toHaveBeenCalledOnce();
+
+    state.tenants.set('alpha', '{"status":"x"');
+    await expect(directory.get('alpha')).resolves.toBeUndefined();
+    expect(onInvalid).toHaveBeenCalledTimes(2);
+
+    // Fixed and broken again: the same value is news again.
+    state.tenants.set('alpha', record());
+    await expect(directory.get('alpha')).resolves.toBeDefined();
+    state.tenants.set('alpha', '{"status":"x"');
+    await expect(directory.get('alpha')).resolves.toBeUndefined();
+    expect(onInvalid).toHaveBeenCalledTimes(3);
+  });
+
+  it('remembers only as many invalid records as it keeps records', async () => {
+    const { directory, state, onInvalid } = setup({ maxRecords: 2 });
+    for (const name of ['alpha', 'beta', 'gamma']) {
+      state.tenants.set(name, '{');
+      await directory.get(name);
+    }
+    expect(onInvalid).toHaveBeenCalledTimes(3);
+    // alpha was dropped to make room: it is reported again.
+    await directory.get('alpha');
+    expect(onInvalid).toHaveBeenCalledTimes(4);
+    await directory.get('gamma');
+    expect(onInvalid).toHaveBeenCalledTimes(4);
+  });
+
   it('refuses to answer for a name that is not a tenant name', async () => {
     const { directory, state, onInvalid } = setup();
     state.tenants.set('Al/pha', record());
@@ -178,6 +212,20 @@ describe('Valkey tenant directory', () => {
     state.heartbeat = String(NOW + 600_001);
     await expect(directory.get('alpha')).resolves.toBeDefined();
     expect(onStaleChange).toHaveBeenLastCalledWith(false, 0);
+  });
+
+  it('treats a heartbeat from the future as stale, beyond a small skew', async () => {
+    const { directory, state, onStaleChange } = setup();
+    state.tenants.set('alpha', record());
+    state.heartbeat = String(NOW + 60_000);
+    await expect(directory.get('alpha')).resolves.toBeDefined();
+    state.heartbeat = String(NOW + 60_001);
+    await expect(directory.get('alpha')).rejects.toThrow(/in the future/);
+    expect(onStaleChange).toHaveBeenLastCalledWith(true, -60_001);
+    state.heartbeat = '1e300';
+    await expect(directory.get('alpha')).rejects.toBeInstanceOf(TenantDirectoryUnavailableError);
+    state.heartbeat = String(NOW);
+    await expect(directory.get('alpha')).resolves.toBeDefined();
   });
 
   it('throws without a heartbeat', async () => {

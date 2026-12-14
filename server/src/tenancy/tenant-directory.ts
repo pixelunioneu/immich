@@ -43,6 +43,9 @@ export const parseTenantRecord = (name: string, json: string): TenantRecord => {
 The directory's keys. The braces put both in one hash slot, so one pipeline reads both and the
 controller can swap in a complete hash with RENAME, also on a clustered Valkey.
 */
+/** How far ahead of this process's clock the controller's heartbeat may be. */
+const MAX_HEARTBEAT_SKEW_MS = 60_000;
+
 export const directoryKeys = (prefix: string) => ({
   tenants: `{${prefix}}:tenants`,
   heartbeat: `{${prefix}}:heartbeat`,
@@ -84,6 +87,8 @@ unchanged.
 export class ValkeyTenantDirectory implements TenantDirectory {
   private client: ReturnType<NonNullable<ValkeyTenantDirectoryOptions['createClient']>>;
   private records = new Map<string, { json: string; record: TenantRecord }>();
+  /** The invalid JSON last seen per tenant: reported once, not on every request. */
+  private invalid = new Map<string, string>();
   private stale = false;
   private readonly tenantsKey: string;
   private readonly heartbeatKey: string;
@@ -147,6 +152,7 @@ export class ValkeyTenantDirectory implements TenantDirectory {
 
     if (typeof json !== 'string') {
       this.records.delete(name);
+      this.invalid.delete(name);
       return undefined;
     }
 
@@ -158,14 +164,24 @@ export class ValkeyTenantDirectory implements TenantDirectory {
       return known.record;
     }
 
+    if (this.invalid.get(name) === json) {
+      return undefined;
+    }
+
     let record: TenantRecord;
     try {
       record = parseTenantRecord(name, json);
     } catch (error) {
       this.records.delete(name);
+      this.invalid.delete(name);
+      this.invalid.set(name, json);
+      while (this.invalid.size > this.options.maxRecords) {
+        this.invalid.delete(this.invalid.keys().next().value as string);
+      }
       this.options.onInvalid?.(name, error);
       return undefined;
     }
+    this.invalid.delete(name);
     this.records.delete(name);
     this.records.set(name, { json, record });
     while (this.records.size > this.options.maxRecords) {
@@ -179,14 +195,19 @@ export class ValkeyTenantDirectory implements TenantDirectory {
     const now = (this.options.now ?? Date.now)();
     const at = typeof value === 'string' ? Number(value) : NaN;
     const age = Number.isFinite(at) ? now - at : null;
-    const stale = age === null || age > this.options.maxStaleMs;
+    // A clock that runs a little ahead is normal; a heartbeat further ahead than that was not written by a controller in sync.
+    const stale = age === null || age > this.options.maxStaleMs || age < -MAX_HEARTBEAT_SKEW_MS;
     if (stale !== this.stale) {
       this.stale = stale;
       this.options.onStaleChange?.(stale, age);
     }
     if (stale) {
       throw new TenantDirectoryUnavailableError(
-        age === null ? 'no heartbeat from its controller' : `last heartbeat ${Math.round(age / 1000)}s ago`,
+        age === null
+          ? 'no heartbeat from its controller'
+          : age < 0
+            ? `last heartbeat ${Math.round(-age / 1000)}s in the future`
+            : `last heartbeat ${Math.round(age / 1000)}s ago`,
       );
     }
   }

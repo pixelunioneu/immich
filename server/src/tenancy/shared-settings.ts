@@ -240,6 +240,10 @@ export const parseSharedSettings = (dto: SharedSettingsInput, { workers }: { wor
     if (!rootTemplate.split('/').includes(TENANT_PLACEHOLDER)) {
       fail(`PU_SHARED_MEDIA_ROOT_TEMPLATE must have ${TENANT_PLACEHOLDER} as a whole path segment`);
     }
+    // Anything else in braces would be kept literally in the path, e.g. a misspelt placeholder.
+    if (/[{}]/.test(rootTemplate.replaceAll(TENANT_PLACEHOLDER, '').replaceAll(STORAGE_SERVER_PLACEHOLDER, ''))) {
+      fail(`PU_SHARED_MEDIA_ROOT_TEMPLATE may only use ${TENANT_PLACEHOLDER} and ${STORAGE_SERVER_PLACEHOLDER} in braces`);
+    }
     if (rootTemplate.split('/').includes('..')) {
       fail('PU_SHARED_MEDIA_ROOT_TEMPLATE must not contain ".."');
     }
