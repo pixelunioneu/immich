@@ -266,6 +266,11 @@ export const parseSharedSettings = (dto: SharedSettingsInput, { workers }: { wor
       fail('PU_SHARED_DIRECTORY_PREFIX must differ from PU_SHARED_KEY_PREFIX');
     }
 
+    // One without the other would be mixed with the REDIS_* credentials: a login nobody configured.
+    if (Boolean(dto.PU_SHARED_DIRECTORY_USERNAME) !== Boolean(dto.PU_SHARED_DIRECTORY_PASSWORD)) {
+      fail('PU_SHARED_DIRECTORY_USERNAME and PU_SHARED_DIRECTORY_PASSWORD must be set together');
+    }
+
     const servingStatuses = (dto.PU_SHARED_SERVING_STATUSES ?? 'active,trialing,past_due')
       .split(',')
       .map((status) => status.trim())

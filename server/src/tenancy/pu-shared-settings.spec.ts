@@ -63,6 +63,8 @@ describe('shared mode settings', () => {
     ['a connection ceiling below one pool', { PU_SHARED_DB_MAX_CONNECTIONS: 1, PU_SHARED_DB_POOL_SIZE: 4 }],
     ['a directory prefix with a colon', { PU_SHARED_DIRECTORY_PREFIX: 'a:b' }],
     ['the directory under the tenant prefix', { PU_SHARED_DIRECTORY_PREFIX: 'tenant' }],
+    ['a directory user without a password', { PU_SHARED_DIRECTORY_USERNAME: 'reader' }],
+    ['a directory password without a user', { PU_SHARED_DIRECTORY_PASSWORD: 'pw' }],
     ['no serving statuses', { PU_SHARED_SERVING_STATUSES: ' , ' }],
     ['a serving status with a space', { PU_SHARED_SERVING_STATUSES: 'active,past due' }],
   ])('refuses %s', (_name, override) => {

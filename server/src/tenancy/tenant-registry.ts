@@ -13,6 +13,9 @@ the same questions are asked per tenant, the first time a request for it arrives
 activation. A tenant that fails any check is refused; it is never served half-checked.
 */
 
+/** What Postgres keeps of a database or role name. */
+const MAX_IDENTIFIER_BYTES = 63;
+
 export class TenantRefusedError extends Error {
   constructor(
     /** HTTP status the refusal maps to. */
@@ -136,11 +139,18 @@ export class TenantRegistry {
       throw new TenantRefusedError(503, 'storage_unavailable', { cause: error });
     }
 
+    // Postgres cuts an identifier at 63 bytes without a word, and two long names could meet there.
+    const database = fillTemplate(settings.database.nameTemplate, { tenant: record.name });
+    const role = fillTemplate(settings.database.roleTemplate, { tenant: record.name });
+    if (Buffer.byteLength(database) > MAX_IDENTIFIER_BYTES || Buffer.byteLength(role) > MAX_IDENTIFIER_BYTES) {
+      throw new TenantRefusedError(503, 'identifier_too_long');
+    }
+
     const tenant: Tenant = Object.freeze({
       name: record.name,
       record,
-      database: fillTemplate(settings.database.nameTemplate, { tenant: record.name }),
-      role: fillTemplate(settings.database.roleTemplate, { tenant: record.name }),
+      database,
+      role,
       mediaRoot,
       mediaLocation: settings.storage.mediaLocation,
       keyPrefix: tenantKeyPrefix(keyPrefix, record.name),

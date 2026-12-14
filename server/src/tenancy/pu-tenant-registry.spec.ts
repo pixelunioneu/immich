@@ -70,6 +70,15 @@ describe('tenant registry', () => {
     });
   });
 
+  it('refuses a tenant whose database name or role would be over the 63 bytes Postgres keeps', async () => {
+    // `role-` is the longer prefix: 58 characters make exactly 63 bytes, 59 make 64.
+    const fits = 'a'.repeat(58);
+    const over = 'a'.repeat(59);
+    const { registry } = setup([record(fits), record(over)]);
+    await expect(registry.resolve(fits)).resolves.toMatchObject({ role: `role-${fits}`, database: `db-${fits}` });
+    expect((await refusal(registry.resolve(over))).reason).toBe('identifier_too_long');
+  });
+
   it.each([
     ['an unknown tenant', 'gamma', 404, 'unknown'],
     ['an invalid name', '../alpha', 404, 'invalid_name'],
