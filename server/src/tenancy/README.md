@@ -42,6 +42,19 @@ and the activation checks must pass (database identity, storage markers, schema,
 location, config and secrets). A tenant that is refused gets 404, 421 or 503 with a body that
 does not say why. `/api/server/ping` is answered before any of this, for health probes.
 
+The media root is activated by its real path, which has to be the expected path: a symbolic
+link at the root, or at the tenant or cell directory on the way to it, leads to a refusal (503)
+and never to another tenant's files. The fixed front of `PU_SHARED_MEDIA_ROOT_TEMPLATE` (the
+directory before the first `{`) belongs to the operator and may itself be a link.
+
+A tenant that stops being served here (removed, not serving, another cell, another version) loses
+its open sockets. The registry reports every such refusal (`onRefused`), and the shared API closes
+that tenant's sockets on it. Every 5 seconds it also asks the registry about each tenant that has
+an open socket, so a tenant with a socket and no requests is found as well. There is no message
+between replicas for this: every replica checks its own sockets against the same directory, so a
+socket outlives its tenant's eligibility by about 5 seconds plus a directory read. A directory
+that cannot answer refuses requests but does not close sockets.
+
 The tenant is pinned on the request and put in the async context. `runAsTenant(tenant, fn)` and
 `currentTenant()` in `tenant-context.ts` are the only two ways in and out. Work that does not
 start from an HTTP request names its tenant explicitly: the socket handshake (from its `Host`
@@ -72,6 +85,14 @@ header), events from a worker (from the channel), activation checks.
 - It does not change its configuration or restart because of anything a tenant does: config
   updates, restarts and external libraries are refused.
 - It does not serve files outside the media location (external libraries).
+- It does not report the volume under the media roots: `GET /api/server/storage` answers from the
+  tenant's quota. A tenant without a quota gets its own usage and a size of zero (no volume
+  totals), which the web client leaves out of its warnings.
+- It does not let an OAuth login name another tenant's host: `POST /api/oauth/authorize` answers
+  400 for a `redirectUri` whose host is not the host of the requesting tenant. The mobile app's
+  `app.immich:///oauth-callback` is still accepted.
+- It does not take a message from a worker nested more than 32 levels deep, or one that makes a
+  handler fail, without counting it as a rate-limited drop.
 
 ## Settings
 
@@ -133,6 +154,8 @@ The code keeps tenants apart inside the process. Four things outside it have to 
   user can only read them, and workers cannot reach them at all: a tenant that could write its
   own record could move itself to another cell or unsuspend itself.
 - A shared API runs on Linux. Elsewhere the file access rules are checked but can be raced.
+- Nobody but the operator can write to the media roots. The file access rules cover what the
+  API does, not what is changed on the host itself.
 
 ## Tests
 

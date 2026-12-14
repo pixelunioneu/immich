@@ -38,6 +38,7 @@ At PixelUnion, we value openness and open source. This document is a short index
 32. Passkeys disabled (upstream v3.4): `/api/passkeys` blocked, no passkey settings, no passkey domain on iOS
 33. Fork test suite and merge guards (`pu-*` specs, controller snapshot, version parity)
 34. Shared mode: one API process for many tenants, behind `PU_SHARED_API` and `PU_SHARED_WORKER` (off by default). `server/src/tenancy/README.md` has the detail; `server/src/pu-shared-invariants.spec.ts` lists the edits it needs in upstream files
+    - Hardening round 3, small edits in upstream files (each is pinned in `pu-shared-invariants.spec.ts`): `server/src/services/server.service.ts` (`getStorage` answers from the tenant quota on a shared API instead of the volume) and `server/src/services/auth.service.ts` (`authorize` refuses a redirect URI whose host is not the tenant's). The rest is in `server/src/tenancy/`.
 
 The numbers are local to this file. The Notion page "Immich Fork: PixelUnion Changes vs Upstream" has the detail for each change: what, which files, why, and how to resolve it in a merge.
 
