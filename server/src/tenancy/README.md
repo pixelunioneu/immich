@@ -33,7 +33,9 @@ A worker is treated as untrusted by the shared API. It can only speak for its ow
 ## How a request finds its tenant
 
 `tenant.middleware.ts` runs before anything else. The tenant is the one label in front of
-`PU_SHARED_BASE_DOMAIN` in the raw `Host` header (never a forwarded-host header). The name is
+`PU_SHARED_BASE_DOMAIN` in the raw `Host` header (never a forwarded-host header). A request with
+more than one `Host` header, or a port above 65535 in it, has no tenant (404): Node keeps the first
+of two `Host` headers, and whatever sits in front may have read the other. The name is
 looked up in the tenant directory and the tenant is activated (`tenant-registry.ts`): its
 record must have a serving status, be on this cell and on this server version, its directory must be there,
 and the activation checks must pass (database identity, storage markers, schema, media
@@ -78,15 +80,15 @@ header), events from a worker (from the channel), activation checks.
 | `PU_SHARED_BASE_DOMAIN` | required | tenants are `<tenant>.<base domain>` |
 | `PU_SHARED_DIRECTORY_PREFIX` | `directory` | the tenant directory's keys on Valkey; must differ from `PU_SHARED_KEY_PREFIX` |
 | `PU_SHARED_DIRECTORY_MAX_STALE_SECONDS` | 600 | every tenant is refused once the directory's heartbeat is older |
-| `PU_SHARED_DIRECTORY_USERNAME`, `PU_SHARED_DIRECTORY_PASSWORD` | the `REDIS_*` user | a Valkey user that may only read the directory |
+| `PU_SHARED_DIRECTORY_USERNAME`, `PU_SHARED_DIRECTORY_PASSWORD` | the `REDIS_*` user | a Valkey user that may only read the directory; set both or neither, the process does not start with one of them |
 | `PU_SHARED_SERVING_STATUSES` | `active,trialing,past_due` | record statuses that are served; any other is refused |
 | `PU_SHARED_CELL` | required | the storage server this process serves; other tenants are refused |
 | `IMMICH_CONFIG_FILE` | required | the config template |
 | `DB_VECTOR_EXTENSION` | required | must be set explicitly in shared mode |
-| `PU_SHARED_MEDIA_ROOT_TEMPLATE` | required | where a tenant's files are, with `{tenant}` as a whole path segment and optionally `{storageServer}` |
+| `PU_SHARED_MEDIA_ROOT_TEMPLATE` | required | where a tenant's files are, with `{tenant}` as a whole path segment and optionally `{storageServer}`; any other `{...}` is an error |
 | `PU_SHARED_MEDIA_LOCATION` | `/data` | the prefix stored paths carry |
-| `PU_SHARED_DB_NAME_TEMPLATE` | `{tenant}` | database name of a tenant |
-| `PU_SHARED_DB_ROLE_TEMPLATE` | `{tenant}` | role the connection runs as for a tenant |
+| `PU_SHARED_DB_NAME_TEMPLATE` | `{tenant}` | database name of a tenant; a tenant whose name would pass 63 bytes (Postgres' limit) is refused (503) |
+| `PU_SHARED_DB_ROLE_TEMPLATE` | `{tenant}` | role the connection runs as for a tenant; same 63 byte limit |
 | `PU_SHARED_DB_POOL_SIZE` | 4 | connections per tenant |
 | `PU_SHARED_DB_MAX_POOLS` | 256 | tenants with an open pool |
 | `PU_SHARED_DB_MAX_CONNECTIONS` | 400 | connections of the whole process |
@@ -116,7 +118,8 @@ controller can replace the whole hash with `RENAME`, also on a clustered Valkey.
 The API reads a tenant's record and the heartbeat on every request, in one round trip, so a
 change counts from the next request on. A shared API does not start while the heartbeat is
 missing. It refuses every tenant (503) while Valkey does not answer, or while the heartbeat is
-missing or too old. A record that does not parse is treated as unknown (404).
+missing or too old, or more than 60 seconds ahead of this process's clock. A record that does not
+parse is treated as unknown (404) and is logged once per tenant and value, not on every request.
 
 ## What has to be true around the process
 
