@@ -1,4 +1,5 @@
 import {
+  MAX_EVENT_DEPTH,
   MAX_EVENT_MESSAGE_BYTES,
   encodeEventMessage,
   isRoomId,
@@ -17,6 +18,14 @@ const message = (overrides: Record<string, unknown> = {}) =>
     data: ['x'],
     ...overrides,
   });
+
+const nest = (levels: number) => {
+  let value: unknown = 'x';
+  for (let i = 0; i < levels; i++) {
+    value = [value];
+  }
+  return value;
+};
 
 describe('event messages', () => {
   it('accepts a complete message, and one without origin and room', () => {
@@ -69,6 +78,17 @@ describe('event messages', () => {
     expect(() =>
       encodeEventMessage({ v: 1, kind: 'client', event: 'e', data: ['x'.repeat(MAX_EVENT_MESSAGE_BYTES)] }),
     ).toThrow(/larger than/);
+  });
+
+  it('rejects data nested deeper than the limit, however deep, without overflowing the stack', () => {
+    // the message object and the data list are two levels already
+    expect(parseEventMessage(message({ data: [nest(MAX_EVENT_DEPTH - 3)] })).ok).toBe(true);
+    expect(parseEventMessage(message({ data: [nest(MAX_EVENT_DEPTH)] }))).toEqual({
+      ok: false,
+      reason: 'invalid_message',
+    });
+    const deep = `{"v":1,"kind":"client","event":"e","data":[${'['.repeat(100_000)}${']'.repeat(100_000)}]}`;
+    expect(parseEventMessage(deep)).toEqual({ ok: false, reason: 'invalid_message' });
   });
 
   it('round-trips what it encodes', () => {

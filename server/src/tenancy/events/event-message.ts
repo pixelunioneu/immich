@@ -14,6 +14,9 @@ export const EVENT_MESSAGE_VERSION = 1;
 /** Largest message accepted, in bytes. Real events are a few KiB; this is a ceiling, not a target. */
 export const MAX_EVENT_MESSAGE_BYTES = 256 * 1024;
 
+/** Deepest nesting accepted anywhere in a message. Real events nest a handful of levels. */
+export const MAX_EVENT_DEPTH = 32;
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Rooms are named by user and session ids. Anything else, a `:` in particular, is not a room. */
@@ -33,6 +36,24 @@ export type TenantEventMessage = z.infer<typeof eventMessageSchema>;
 
 export type ParsedMessage = { ok: true; message: TenantEventMessage } | { ok: false; reason: string };
 
+/** Walks without recursion: the point is to refuse a payload that would overflow the stack of whatever recurses next. */
+const nestsDeeperThan = (root: unknown, limit: number): boolean => {
+  const stack: [unknown, number][] = [[root, 1]];
+  while (stack.length > 0) {
+    const [value, depth] = stack.pop()!;
+    if (typeof value !== 'object' || value === null) {
+      continue;
+    }
+    if (depth > limit) {
+      return true;
+    }
+    for (const child of Object.values(value)) {
+      stack.push([child, depth + 1]);
+    }
+  }
+  return false;
+};
+
 export const parseEventMessage = (raw: unknown): ParsedMessage => {
   if (typeof raw !== 'string') {
     return { ok: false, reason: 'not_text' };
@@ -50,6 +71,10 @@ export const parseEventMessage = (raw: unknown): ParsedMessage => {
 
   // `{"__proto__": ...}` is an own key after JSON.parse, which schema libraries tend to skip over.
   if (typeof json === 'object' && json !== null && Object.hasOwn(json, '__proto__')) {
+    return { ok: false, reason: 'invalid_message' };
+  }
+
+  if (nestsDeeperThan(json, MAX_EVENT_DEPTH)) {
     return { ok: false, reason: 'invalid_message' };
   }
 

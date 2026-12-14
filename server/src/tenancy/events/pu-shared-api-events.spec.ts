@@ -265,6 +265,31 @@ describe('SharedApiEvents', () => {
       expect(dispatch).not.toHaveBeenCalled();
     });
 
+    it('sends a client event that makes the socket throw through the drop limiter, not the error log', () => {
+      const { receive, logger, events } = setup();
+      (events as any).deps.server = () => ({
+        to: () => ({
+          emit: () => {
+            throw new RangeError('Maximum call stack size exceeded');
+          },
+        }),
+      });
+      for (let i = 0; i < 50; i++) {
+        expect(() => receive('tenant:{alpha}:events:api', message())).not.toThrow();
+      }
+      expect(logger.error).not.toHaveBeenCalled();
+      expect(logger.warn.mock.calls.length).toBeLessThanOrEqual(10);
+      expect(logger.warn.mock.calls[0][0]).toContain('alpha');
+    });
+
+    it('drops a very deeply nested message as invalid_message', () => {
+      const { receive, emitted, logger } = setup();
+      const deep = `{"v":1,"kind":"client","event":"on_asset_delete","data":[${'['.repeat(5000)}${']'.repeat(5000)}]}`;
+      receive('tenant:{alpha}:events:api', deep);
+      expect(emitted).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('invalid_message'));
+    });
+
     it('survives a handler that fails', async () => {
       const { receive, dispatch } = setup();
       dispatch.mockRejectedValue(new Error('boom'));

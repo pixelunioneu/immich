@@ -94,6 +94,13 @@ export class SharedWorkerEvents implements TenantEvents {
       return;
     }
 
-    return this.deps.dispatch(message.event, message.data);
+    // A handler that fails is the publisher's doing as much as ours: count it like any other drop.
+    const failed = (error: unknown) =>
+      this.drops.drop(`Dropped ${JSON.stringify(message.event)}: ${(error as Error)?.message}`);
+    try {
+      Promise.resolve(this.deps.dispatch(message.event, message.data)).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
   }
 }

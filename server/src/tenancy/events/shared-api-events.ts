@@ -106,7 +106,12 @@ export class SharedApiEvents implements TenantEvents {
     }
 
     if (message.kind === 'client') {
-      this.receiveClient(tenant, message);
+      try {
+        this.receiveClient(tenant, message);
+      } catch (error) {
+        // Whatever the socket layer chokes on is something a worker sent: same limiter as any other drop.
+        this.drops.drop(`Dropped ${JSON.stringify(message.event)} for tenant ${tenant}: ${(error as Error)?.message}`);
+      }
     } else {
       this.receiveServer(tenant, message).catch((error: Error) => {
         this.drops.drop(`Dropped ${JSON.stringify(message.event)} for tenant ${tenant}: ${error?.message}`);

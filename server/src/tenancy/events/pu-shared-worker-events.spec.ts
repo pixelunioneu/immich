@@ -109,6 +109,23 @@ describe('SharedWorkerEvents', () => {
     expect(dispatch).toHaveBeenCalledWith('HlsSessionRequest', [{ sessionId: 's' }]);
   });
 
+  it('sends a handler that fails, or throws, through the drop limiter and not the error log', async () => {
+    const { receive, dispatch, logger } = setup();
+    for (let i = 0; i < 30; i++) {
+      dispatch.mockImplementationOnce(
+        i % 2
+          ? () => Promise.reject(new Error('boom'))
+          : () => {
+              throw new Error('sync boom');
+            },
+      );
+      receive(message());
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn.mock.calls.length).toBeLessThanOrEqual(10);
+  });
+
   it('drops what it should not dispatch', () => {
     const { receive, dispatch } = setup();
     receive(message({ origin: 'me' }));
