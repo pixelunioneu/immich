@@ -58,6 +58,44 @@ describe(`${ServerService.name} (PixelUnion upload quota)`, () => {
     });
   });
 
+  describe('getStorage on a shared API', () => {
+    beforeEach(() => {
+      vi.stubEnv('PU_SHARED_API', 'true');
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('answers from the tenant quota, with or without a config file, and never reads the volume', async () => {
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ configFile: undefined }));
+      vi.spyOn(sut, 'getConfig').mockResolvedValue({ ...defaults, server: { ...defaults.server, uploadQuotaGb: 1 } });
+      mocks.user.getQuotaUsage.mockResolvedValue(400_000_000);
+
+      await expect(sut.getStorage()).resolves.toMatchObject({
+        diskSizeRaw: 1_073_741_824,
+        diskUseRaw: 400_000_000,
+        diskUsagePercentage: 37.25,
+      });
+      expect(mocks.storage.checkDiskUsage).not.toHaveBeenCalled();
+    });
+
+    it('gives a tenant without a quota its own usage and no volume totals', async () => {
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ configFile: 'immich-config.json' }));
+      vi.spyOn(sut, 'getConfig').mockResolvedValue(defaults);
+      mocks.user.getQuotaUsage.mockResolvedValue(1234);
+      mocks.storage.checkDiskUsage.mockResolvedValue({ free: 200, available: 300, total: 500 });
+
+      await expect(sut.getStorage()).resolves.toMatchObject({
+        diskSizeRaw: 0,
+        diskAvailableRaw: 0,
+        diskUseRaw: 1234,
+        diskUsagePercentage: 0,
+      });
+      expect(mocks.storage.checkDiskUsage).not.toHaveBeenCalled();
+    });
+  });
+
   // PixelUnion: FUTO Backups is not part of this server; upstream's config switch must not turn it on.
   describe('getFeatures', () => {
     it('should report backups as disabled even when backup.beta is set', async () => {

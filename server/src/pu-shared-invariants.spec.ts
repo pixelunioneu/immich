@@ -283,6 +283,7 @@ describe('PixelUnion shared mode invariants', () => {
       ['src/utils/file.ts', 'containedFs.fdPath(handle.fd)'],
       ['src/middleware/file-upload.interceptor.ts', 'asRequestTenant(request, () => this.storeFile('],
       ['src/middleware/file-upload.interceptor.ts', 'asRequestTenant(request, () => this.storageRepository.unlink('],
+      ['src/services/server.service.ts', 'tenantStorageInfo('],
       ['src/services/hls.service.ts', 'perTenant('],
       ['src/services/search.service.ts', 'perTenant('],
       ['src/repositories/database.repository.ts', 'perTenant('],

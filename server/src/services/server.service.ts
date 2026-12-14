@@ -18,6 +18,8 @@ import { StorageFolder, SystemMetadataKey } from 'src/enum.js';
 import { DiskUsage } from 'src/repositories/storage.repository.js';
 import { UserStatsQueryResponse } from 'src/repositories/user.repository.js';
 import { BaseService } from 'src/services/base.service.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { tenantStorageInfo } from 'src/tenancy/tenant-storage-info.js';
 import { HumanReadableSize, asHumanReadable } from 'src/utils/bytes.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import {
@@ -66,6 +68,12 @@ export class ServerService extends BaseService {
   }
 
   async getStorage(): Promise<ServerStorageResponseDto> {
+    // PixelUnion: a shared API never reports the volume, which is the cell's and not the tenant's.
+    if (isSharedApi()) {
+      const { server } = await this.getConfig({ withCache: true });
+      return tenantStorageInfo(server.uploadQuotaGb, await this.userRepository.getQuotaUsage());
+    }
+
     const diskInfo = await this.getDiskInfo();
 
     const usagePercentage = (((diskInfo.total - diskInfo.free) / diskInfo.total) * 100).toFixed(2);
