@@ -1,4 +1,5 @@
 import { realpath, stat } from 'node:fs/promises';
+import { posix } from 'node:path';
 import { SharedApiSettings, fillTemplate, isTenantName, tenantKeyPrefix } from 'src/tenancy/shared-settings.js';
 import { runAsTenant } from 'src/tenancy/tenant-context.js';
 import type { TenantDirectory } from 'src/tenancy/tenant-directory.js';
@@ -15,6 +16,12 @@ activation. A tenant that fails any check is refused; it is never served half-ch
 
 /** What Postgres keeps of a database or role name. */
 const MAX_IDENTIFIER_BYTES = 63;
+
+/** The directory of a root template before its first placeholder: `/srv/{tenant}` gives `/srv`. */
+const fixedDirectory = (template: string): string => {
+  const front = template.slice(0, template.indexOf('{'));
+  return posix.dirname(front.endsWith('/') ? `${front}x` : front);
+};
 
 export class TenantRefusedError extends Error {
   constructor(
@@ -176,7 +183,15 @@ export class TenantRegistry {
 
     let mediaRoot: string;
     try {
+      // What the tenant's name and cell lead to must be the directory itself and not a link to
+      // somewhere else, so the real path has to be the expected one. The fixed front of the
+      // template is the operator's own and may be a link; everything after it may not.
+      const fixed = fixedDirectory(settings.storage.rootTemplate);
+      const expectedReal = posix.join(await fs.realpath(fixed), posix.relative(fixed, expectedRoot));
       mediaRoot = await fs.realpath(expectedRoot);
+      if (mediaRoot !== expectedReal) {
+        throw new Error('the media root is a symbolic link, or sits behind one');
+      }
       if (!(await fs.isDirectory(mediaRoot))) {
         throw new Error('not a directory');
       }

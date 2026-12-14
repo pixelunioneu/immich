@@ -152,7 +152,8 @@ describe('tenant registry', () => {
     const [first, second] = await Promise.all([registry.resolve('alpha'), registry.resolve('alpha')]);
     expect(await registry.resolve('alpha')).toBe(first);
     expect(second).toBe(first);
-    expect(fs.realpath).toHaveBeenCalledTimes(1);
+    // two lookups per activation: the fixed directory of the template, and the tenant's root
+    expect(fs.realpath).toHaveBeenCalledTimes(2);
   });
 
   it('refuses at once when the record changes to something it does not serve', async () => {
@@ -169,7 +170,8 @@ describe('tenant registry', () => {
     fs.isDirectory.mockResolvedValueOnce(false);
     await refusal(registry.resolve('alpha'));
     await refusal(registry.resolve('alpha'));
-    expect(fs.realpath).toHaveBeenCalledTimes(1);
+    // two lookups per activation: the fixed directory of the template, and the tenant's root
+    expect(fs.realpath).toHaveBeenCalledTimes(2);
     await new Promise((resolve) => setTimeout(resolve, 30));
     await expect(registry.resolve('alpha')).resolves.toMatchObject({ name: 'alpha' });
   });
@@ -184,7 +186,8 @@ describe('tenant registry', () => {
     await registry.resolve('alpha');
     expect(fs.realpath).not.toHaveBeenCalled();
     await registry.resolve('beta');
-    expect(fs.realpath).toHaveBeenCalledTimes(1);
+    // two lookups per activation: the fixed directory of the template, and the tenant's root
+    expect(fs.realpath).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -214,6 +217,32 @@ describe('directory record', () => {
 
   it('refuses what is not JSON', () => {
     expect(() => parseTenantRecord('alpha', '{')).toThrow();
+  });
+
+  describe('the media root of a tenant', () => {
+    it('is refused when it, or a directory on the way to it, is a symbolic link that leads elsewhere', async () => {
+      const { registry, fs } = setup([record('alpha'), record('beta')]);
+      // /srv itself may be a link (the operator's choice); what is under it may not
+      fs.realpath.mockImplementation((path: string) =>
+        Promise.resolve(
+          path === '/srv'
+            ? '/mnt/volume'
+            : path === '/srv/cell1/alpha'
+              ? '/mnt/volume/cell1/beta'
+              : path.replace(/^\/srv/, '/mnt/volume'),
+        ),
+      );
+      expect(await refusal(registry.resolve('alpha'))).toMatchObject({ status: 503, reason: 'storage_unavailable' });
+      await expect(registry.resolve('beta')).resolves.toMatchObject({ mediaRoot: '/mnt/volume/cell1/beta' });
+    });
+
+    it('is refused when it is a link to a place that only looks the same under another name', async () => {
+      const { registry, fs } = setup([record('alpha')]);
+      fs.realpath.mockImplementation((path: string) =>
+        Promise.resolve(path === '/srv/cell1/alpha' ? '/srv/cell1/alpha-old' : path),
+      );
+      expect(await refusal(registry.resolve('alpha'))).toMatchObject({ reason: 'storage_unavailable' });
+    });
   });
 
   describe('telling who is refused', () => {
