@@ -568,17 +568,18 @@ describe('shared API: files of two tenants', () => {
   });
 
   describe('server storage', () => {
-    it('answers for each tenant, from the library folder of that tenant', async () => {
+    it('answers for each tenant from its quota and usage, and never reads the volume', async () => {
       for (const tenant of [alpha, beta]) {
         const reply = await request(tenant, '/api/server/storage');
         expect(reply.status, reply.text).toBe(200);
-        expect(Object.keys(reply.json)).toEqual(expect.arrayContaining(['diskSizeRaw', 'diskUseRaw']));
+        expect(reply.json).toMatchObject({ diskSizeRaw: 0, diskAvailableRaw: 0, diskUsagePercentage: 0 });
+        expect(typeof reply.json.diskUseRaw).toBe('number');
       }
 
-      // It is the folder of the tenant that is asked: without it, only that tenant fails.
+      // The folder is not asked: without it, the answer is the same for the tenant.
       rmSync(join(beta.mediaRoot, 'library'), { recursive: true });
       try {
-        expect(await statusOf(beta, '/api/server/storage')).toBeGreaterThanOrEqual(400);
+        expect(await statusOf(beta, '/api/server/storage')).toBe(200);
         expect(await statusOf(alpha, '/api/server/storage')).toBe(200);
       } finally {
         markers(beta, true);
