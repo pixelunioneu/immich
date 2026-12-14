@@ -28,6 +28,9 @@ import { AuthType, ImmichCookie, ImmichHeader, ImmichQuery, JobName, Permission 
 import { OAuthConfig, OAuthRawProfile } from 'src/repositories/oauth.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { PixelUnionAuthService } from 'src/services/pixelunion-auth.service.js';
+import { assertOwnRedirectUri } from 'src/tenancy/oauth-redirect.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
+import { currentTenant } from 'src/tenancy/tenant-context.js';
 import { isGranted } from 'src/utils/access.js';
 import { generateProfileImage } from 'src/utils/profile-image.js';
 import { getUserAgentDetails } from 'src/utils/request.js';
@@ -283,6 +286,11 @@ export class AuthService extends BaseService {
 
     if (!oauth.enabled) {
       throw new BadRequestException('OAuth is not enabled');
+    }
+
+    // PixelUnion: on a shared API a login may only come back to the host of the tenant it is for.
+    if (isSharedApi()) {
+      assertOwnRedirectUri(dto.redirectUri, currentTenant('an OAuth login'));
     }
 
     return await this.oauthRepository.authorize(

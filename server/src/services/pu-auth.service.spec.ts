@@ -1,7 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import { Mock } from 'vitest';
+import { defaults } from 'src/dtos/config.dto.js';
 import { AuthType } from 'src/enum.js';
 import { AuthService } from 'src/services/auth.service.js';
+import { runAsTenant } from 'src/tenancy/tenant-context.js';
+import type { Tenant } from 'src/tenancy/tenant.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
 import { OAuthProfileFactory } from 'test/factories/oauth-profile.factory.js';
 import { SessionFactory } from 'test/factories/session.factory.js';
@@ -116,5 +119,58 @@ describe(`${AuthService.name} (PixelUnion OIDC token bridge)`, () => {
       await expect(sut.getOidcToken(auth)).resolves.toEqual({ accessToken: 'access-token' });
       expect(pixelUnionAuth.getOidcToken).toHaveBeenCalledWith(auth.session!.id, auth.user.id);
     });
+  });
+});
+
+// PixelUnion: a shared API only lets an OAuth login come back to the host of the tenant that starts it.
+describe(`${AuthService.name} (PixelUnion shared OAuth redirect)`, () => {
+  let sut: AuthService;
+  let mocks: ServiceMocks;
+  const alpha = { name: 'alpha', externalDomain: 'https://alpha.example.test' } as Tenant;
+
+  beforeEach(() => {
+    ({ sut, mocks } = newTestService(AuthService));
+    mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.oauthEnabled);
+    mocks.oauth.authorize.mockResolvedValue({ url: 'http://idp', state: 'state', codeVerifier: 'verifier' });
+    vi.stubEnv('PU_SHARED_API', 'true');
+    vi.spyOn(sut, 'getConfig').mockResolvedValue({
+      ...defaults,
+      oauth: { ...defaults.oauth, enabled: true },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const authorize = (redirectUri: string) => runAsTenant(alpha, () => sut.authorize({ redirectUri }));
+
+  it('refuses a redirect to the host of another tenant, and does not ask the provider', async () => {
+    await expect(authorize('https://beta.example.test/auth/login')).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.oauth.authorize).not.toHaveBeenCalled();
+  });
+
+  it('sends the tenant its own host back, and the mobile app its own scheme', async () => {
+    await authorize('https://alpha.example.test/auth/login');
+    await authorize('app.immich:///oauth-callback');
+    expect(mocks.oauth.authorize).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      'https://alpha.example.test/auth/login',
+      undefined,
+      undefined,
+    );
+    expect(mocks.oauth.authorize).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      'app.immich:///oauth-callback',
+      undefined,
+      undefined,
+    );
+  });
+
+  it('leaves a process of one tenant alone', async () => {
+    vi.unstubAllEnvs();
+    await expect(sut.authorize({ redirectUri: 'https://anywhere.example/auth/login' })).resolves.toBeDefined();
   });
 });
