@@ -80,6 +80,15 @@ describe('tenant registry', () => {
     expect(error.reason).toBe('identifier_too_long');
   });
 
+  it('refuses an over-long identifier before touching storage, even for a tenant that would otherwise be refused', async () => {
+    const over = 'a'.repeat(59);
+    const { registry, fs } = setup([record(over), record('beta', { status: 'suspended' })]);
+    const error = await refusal(registry.resolve(over));
+    expect(error.reason).toBe('identifier_too_long');
+    expect(fs.realpath).not.toHaveBeenCalled();
+    expect(fs.isDirectory).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['an unknown tenant', 'gamma', 404, 'unknown'],
     ['an invalid name', '../alpha', 404, 'invalid_name'],

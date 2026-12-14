@@ -114,6 +114,14 @@ export class TenantRegistry {
     const { settings, keyPrefix, serverVersion } = this.options;
     const fs = this.options.fs ?? defaultFs;
 
+    // First, because it depends on the name and the templates alone: a tenant that can never pass
+    // should not cost a storage check per request. Postgres cuts an identifier at 63 bytes without a word, and two long names could meet there.
+    const database = fillTemplate(settings.database.nameTemplate, { tenant: record.name });
+    const role = fillTemplate(settings.database.roleTemplate, { tenant: record.name });
+    if (Buffer.byteLength(database) > MAX_IDENTIFIER_BYTES || Buffer.byteLength(role) > MAX_IDENTIFIER_BYTES) {
+      throw new TenantRefusedError(503, 'identifier_too_long');
+    }
+
     if (!settings.servingStatuses.has(record.status)) {
       throw new TenantRefusedError(503, 'not_active');
     }
@@ -137,13 +145,6 @@ export class TenantRegistry {
       }
     } catch (error) {
       throw new TenantRefusedError(503, 'storage_unavailable', { cause: error });
-    }
-
-    // Postgres cuts an identifier at 63 bytes without a word, and two long names could meet there.
-    const database = fillTemplate(settings.database.nameTemplate, { tenant: record.name });
-    const role = fillTemplate(settings.database.roleTemplate, { tenant: record.name });
-    if (Buffer.byteLength(database) > MAX_IDENTIFIER_BYTES || Buffer.byteLength(role) > MAX_IDENTIFIER_BYTES) {
-      throw new TenantRefusedError(503, 'identifier_too_long');
     }
 
     const tenant: Tenant = Object.freeze({

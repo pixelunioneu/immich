@@ -168,6 +168,18 @@ describe('Valkey tenant directory', () => {
     expect(onInvalid).toHaveBeenCalledTimes(3);
   });
 
+  it('does not keep a huge invalid value in memory, only a bounded fingerprint of it', async () => {
+    const { directory, state, onInvalid } = setup();
+    const huge = `{"status":"${'x'.repeat(1_000_000)}`;
+    state.tenants.set('alpha', huge);
+    await directory.get('alpha');
+    await directory.get('alpha');
+    expect(onInvalid).toHaveBeenCalledOnce();
+    const kept = (directory as any).invalid.values().toArray() as string[];
+    expect(kept).toHaveLength(1);
+    expect(kept[0].length).toBeLessThan(200);
+  });
+
   it('remembers only as many invalid records as it keeps records', async () => {
     const { directory, state, onInvalid } = setup({ maxRecords: 2 });
     for (const name of ['alpha', 'beta', 'gamma']) {

@@ -1,4 +1,5 @@
 import { Redis, type RedisOptions } from 'ioredis';
+import { createHash } from 'node:crypto';
 import z from 'zod';
 import { isTenantName } from 'src/tenancy/shared-settings.js';
 import type { TenantRecord } from 'src/tenancy/tenant.js';
@@ -46,6 +47,9 @@ controller can swap in a complete hash with RENAME, also on a clustered Valkey.
 /** How far ahead of this process's clock the controller's heartbeat may be. */
 const MAX_HEARTBEAT_SKEW_MS = 60_000;
 
+/** Bounded stand-in for a value: its length and a SHA-256, so a huge bad value is not kept in memory. */
+const fingerprint = (value: string): string => `${value.length}:${createHash('sha256').update(value).digest('hex')}`;
+
 export const directoryKeys = (prefix: string) => ({
   tenants: `{${prefix}}:tenants`,
   heartbeat: `{${prefix}}:heartbeat`,
@@ -87,7 +91,7 @@ unchanged.
 export class ValkeyTenantDirectory implements TenantDirectory {
   private client: ReturnType<NonNullable<ValkeyTenantDirectoryOptions['createClient']>>;
   private records = new Map<string, { json: string; record: TenantRecord }>();
-  /** The invalid JSON last seen per tenant: reported once, not on every request. */
+  /** A fingerprint of the invalid JSON last seen per tenant: reported once, not on every request. */
   private invalid = new Map<string, string>();
   private stale = false;
   private readonly tenantsKey: string;
@@ -164,7 +168,7 @@ export class ValkeyTenantDirectory implements TenantDirectory {
       return known.record;
     }
 
-    if (this.invalid.get(name) === json) {
+    if (this.invalid.get(name) === fingerprint(json)) {
       return undefined;
     }
 
@@ -174,7 +178,7 @@ export class ValkeyTenantDirectory implements TenantDirectory {
     } catch (error) {
       this.records.delete(name);
       this.invalid.delete(name);
-      this.invalid.set(name, json);
+      this.invalid.set(name, fingerprint(json));
       while (this.invalid.size > this.options.maxRecords) {
         this.invalid.delete(this.invalid.keys().next().value as string);
       }
