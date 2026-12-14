@@ -335,7 +335,7 @@ describe('SharedApiEvents', () => {
     });
 
     it('closes the sockets of a tenant the registry refuses, and only that tenant', () => {
-      const { events, refuse, disconnected } = setup();
+      const { refuse, disconnected } = setup();
       refuse('alpha');
       expect(disconnected).toEqual(['t:alpha']);
     });

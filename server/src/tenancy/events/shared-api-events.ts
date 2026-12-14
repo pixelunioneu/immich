@@ -101,7 +101,11 @@ export class SharedApiEvents implements TenantEvents {
     }
     this.sweeping = true;
     try {
-      const tenants = [...rooms.keys()].map((room) => tenantOfRoom(room)).filter((name) => name !== undefined);
+      const tenants = rooms
+        .keys()
+        .map((room) => tenantOfRoom(room))
+        .filter((name) => name !== undefined)
+        .toArray();
       for (let i = 0; i < tenants.length; i += SWEEP_CONCURRENCY) {
         await Promise.allSettled(
           tenants.slice(i, i + SWEEP_CONCURRENCY).map((name) => this.deps.registry.resolve(name)),

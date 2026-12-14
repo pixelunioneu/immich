@@ -254,7 +254,9 @@ describe('directory record', () => {
     ])('tells a listener when a tenant is %s, each time it is refused', async (_name, change, reason) => {
       const { registry, map } = setup([record('alpha')]);
       const seen: [string, string][] = [];
-      registry.onRefused((name, why) => seen.push([name, why]));
+      registry.onRefused((name, why) => {
+        seen.push([name, why]);
+      });
       await registry.resolve('alpha');
       expect(seen).toEqual([]);
 
