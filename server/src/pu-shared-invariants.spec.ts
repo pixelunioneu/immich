@@ -85,8 +85,11 @@ describe('PixelUnion shared mode invariants', () => {
 
     it('has no module-level collection or lock that was not looked at', () => {
       expectExactly(
-        matches(/^(?:export )?const (\w+)(?: *:[^=]+)? = new (?:Map|Set|WeakMap|AsyncLock|LRUMap|LRUCache)\b/),
+        matches(
+          /^(?:export )?const (\w+)(?: *:[^=]+)? = (?:new (?:Map|Set|WeakMap|AsyncLock|LRUMap|LRUCache)\b|\[\]|\{\}|Object\.create\()/,
+        ),
         {
+          'src/decorators.ts: extraModels': 'filled by decorators at start-up for the API documentation, no tenant data',
           'src/utils/mime-types.ts: possiblyAnimatedImageExtensions': 'constant',
           'src/utils/mime-types.ts: heifImageExtensions': 'constant',
           'src/utils/mime-types.ts: transparentCapableExtensions': 'constant',
@@ -101,9 +104,26 @@ describe('PixelUnion shared mode invariants', () => {
     });
 
     it('has no collection in a service or repository field that was not looked at', () => {
+      // Collections, but also the scalars a service keeps between calls (null, numbers, booleans, strings): a
+      // lock flag or a timer handle is process state as much as a Map is.
       const pattern =
-        /^\s+(?:(?:private|protected|public|readonly) )+(\w+)(?: *:[^=]+)? = (?:new (?:Map|Set|WeakMap|AsyncLock|LRUMap|LRUCache|PendingEvents)\b|\{\}|\[\])/;
+        /^\s+(?:(?:private|protected|public|readonly|static) )+(\w+)(?: *:[^=]+)? = (?:new (?:Map|Set|WeakMap|AsyncLock|LRUMap|LRUCache|PendingEvents)\b|\{\}|\[\]|(?:null|undefined|true|false|-?\d[\d_.]*|'[^']*'|"[^"]*") *;? *$)/;
       expectExactly(matches(pattern), {
+        'src/decorators.ts: hasDeprecated': 'set while building the API documentation at start-up, no tenant data',
+        'src/repositories/telemetry.repository.ts: enabled': 'whether the telemetry SDK of the process is on',
+        'src/repositories/job.repository.ts: microservicesPresent':
+          'whether this process has a microservices worker to hand jobs to; the same for all tenants',
+        'src/services/integrity.service.ts: integrityLock':
+          'a database lock taken on ConfigInit of the microservices worker, which a shared API never runs',
+        'src/services/database-backup.service.ts: backupLock':
+          'a database lock taken on bootstrap by jobs and blocked routes only',
+        'src/services/queue.service.ts: nightlyJobsLock':
+          'a database lock; a shared API returns before taking it, next to a tenant its worker takes it',
+        'src/services/library.service.ts: watchLibraries': 'library watching, microservices worker only',
+        'src/services/library.service.ts: lock': 'the library database lock, taken on ConfigInit of the microservices worker only',
+        'src/services/transcoding.service.ts: cleanupInterval':
+          'timer handle of the microservices worker, cleared on its shutdown',
+        'src/services/notification.service.ts: albumUpdateEmailDelayMs': 'constant',
         'src/services/transcoding.service.ts: sessions':
           'worker only: HLS sessions of the tenant the worker belongs to',
         'src/repositories/job.repository.ts: workers': 'worker only: a shared API starts no queue workers',
