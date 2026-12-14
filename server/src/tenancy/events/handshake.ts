@@ -1,7 +1,7 @@
 import type { Socket } from 'socket.io';
 import { tenantRoom, tenantUserRoom } from 'src/tenancy/events/rooms.js';
 import { runAsTenant } from 'src/tenancy/tenant-context.js';
-import { tenantFromHost, type Tenant } from 'src/tenancy/tenant.js';
+import { hasSingleHostHeader, tenantFromHost, type Tenant } from 'src/tenancy/tenant.js';
 
 /**
 PixelUnion: the way a socket gets into a shared API.
@@ -21,7 +21,9 @@ export interface HandshakeDeps {
 }
 
 export const connectSharedClient = async (client: Socket, deps: HandshakeDeps): Promise<{ tenant: string }> => {
-  const name = tenantFromHost(client.handshake.headers.host, deps.baseDomain);
+  const name = hasSingleHostHeader(client.request?.rawHeaders)
+    ? tenantFromHost(client.handshake.headers.host, deps.baseDomain)
+    : null;
   if (!name) {
     throw new Error('no tenant in the Host header');
   }

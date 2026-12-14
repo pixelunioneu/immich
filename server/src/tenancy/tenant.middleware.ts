@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { runAsTenant, setRequestTenant } from 'src/tenancy/tenant-context.js';
 import { withTenantAttributes } from 'src/tenancy/tenant-observability.js';
 import { TenantRefusedError, TenantRegistry } from 'src/tenancy/tenant-registry.js';
-import { tenantFromHost, type Tenant } from 'src/tenancy/tenant.js';
+import { hasSingleHostHeader, tenantFromHost, type Tenant } from 'src/tenancy/tenant.js';
 
 /**
 PixelUnion: the way into a shared API. Mounted before everything else.
@@ -41,7 +41,8 @@ export const tenantMiddleware = ({ baseDomain, registry, onRefused }: TenantMidd
 
     // The raw header, on purpose. `req.hostname` honours X-Forwarded-Host once the app trusts
     // a proxy, and the tenant must not be something a client can put in a header of its choice.
-    const name = tenantFromHost(req.headers.host, baseDomain);
+    // Node keeps the first of two Host headers; whatever sits in front of it may have read the other.
+    const name = hasSingleHostHeader(req.rawHeaders) ? tenantFromHost(req.headers.host, baseDomain) : null;
     if (!name) {
       onRefused?.({ tenant: null, status: 404, reason: 'no_tenant_in_host' });
       refuse(res, 404);

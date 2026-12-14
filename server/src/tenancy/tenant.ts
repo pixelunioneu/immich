@@ -44,8 +44,12 @@ export const tenantFromHost = (host: unknown, baseDomain: string): string | null
 
   // Host is case-insensitive and may carry a port. Nothing else is tolerated: no
   // userinfo, no path, no IPv6 literal, no trailing dot.
-  const match = /^([a-z0-9.-]+)(?::\d{1,5})?$/i.exec(host);
+  const match = /^([a-z0-9.-]+)(?::(\d{1,5}))?$/i.exec(host);
   if (!match) {
+    return null;
+  }
+
+  if (match[2] !== undefined && Number(match[2]) > 65_535) {
     return null;
   }
 
@@ -57,4 +61,15 @@ export const tenantFromHost = (host: unknown, baseDomain: string): string | null
 
   const name = hostname.slice(0, -suffix.length);
   return isTenantName(name) ? name : null;
+};
+
+/** False when the request carried more than one Host header: which one counts is then not agreed on. */
+export const hasSingleHostHeader = (rawHeaders: readonly string[] | undefined): boolean => {
+  let hosts = 0;
+  for (let i = 0; i < (rawHeaders?.length ?? 0); i += 2) {
+    if (rawHeaders![i].toLowerCase() === 'host') {
+      hosts++;
+    }
+  }
+  return hosts <= 1;
 };

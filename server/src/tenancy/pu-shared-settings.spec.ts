@@ -155,6 +155,8 @@ describe('tenantFromHost', () => {
     'example.test',
     '.example.test',
     'a.b.example.test',
+    'alpha.example.test:65536',
+    'alpha.example.test:99999',
     'alpha.example.test.evil.test',
     'alpha.example.test.',
     'alphaexample.test',
