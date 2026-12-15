@@ -55,6 +55,14 @@ between replicas for this: every replica checks its own sockets against the same
 socket outlives its tenant's eligibility by about 5 seconds plus a directory read. A directory
 that cannot answer refuses requests but does not close sockets.
 
+Every response, refusals and the probe included, carries `Vary: Host` (appended to what is
+there, so compression's `Accept-Encoding` stays), and a response to a request that carries
+credentials (an `Authorization`, cookie, API key, session or share header, or the same in the
+query) gets `Cache-Control: no-store` unless the route set its own: thumbnails and originals keep
+their `private, max-age=...`, and vary by host like everything else. A shared cache in front of the
+API therefore cannot give one tenant's answer to another. Both are set in `response-headers.ts`,
+mounted by the tenant middleware, when the response head is written.
+
 The tenant is pinned on the request and put in the async context. `runAsTenant(tenant, fn)` and
 `currentTenant()` in `tenant-context.ts` are the only two ways in and out. Work that does not
 start from an HTTP request names its tenant explicitly: the socket handshake (from its `Host`

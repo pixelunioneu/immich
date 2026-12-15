@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { sharedResponseHeaders } from 'src/tenancy/response-headers.js';
 import { runAsTenant, setRequestTenant } from 'src/tenancy/tenant-context.js';
 import { withTenantAttributes } from 'src/tenancy/tenant-observability.js';
 import { TenantRefusedError, TenantRegistry } from 'src/tenancy/tenant-registry.js';
@@ -34,6 +35,9 @@ const refuse = (res: Response, status: number) => {
 
 export const tenantMiddleware = ({ baseDomain, registry, onRefused }: TenantMiddlewareOptions) => {
   return (req: Request, res: Response, next: NextFunction): void => {
+    // Before anything is answered, refusals and the probe included: `Vary: Host` on every response.
+    sharedResponseHeaders(req, res);
+
     if (req.method === 'GET' && req.path === PROBE_PATH) {
       res.status(200).json({ res: 'pong' });
       return;
