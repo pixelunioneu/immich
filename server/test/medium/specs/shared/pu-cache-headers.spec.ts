@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedUser, startSharedApi, type SharedHarness } from 'test/medium/specs/shared/harness.js';
@@ -6,7 +7,9 @@ import { seedUser, startSharedApi, type SharedHarness } from 'test/medium/specs/
 /**
 PixelUnion: a shared API answers many tenants from one process, so what it sends must not be
 kept by a shared cache and given to another tenant. Against a real shared API: every response
-varies by Host, an authenticated response without caching headers of its own is `no-store`, and
+varies by Host, a successful authenticated API response without caching headers of its own is `private, no-cache`
+(a shared cache must not store it, a browser revalidates it with its ETag), 304s and static assets are left
+alone, and
 the routes that cache (thumbnails) keep their own header.
 */
 
@@ -60,7 +63,7 @@ describe('shared API: cache headers', () => {
     expect(vary(refused.headers)).toContain('host');
   });
 
-  it('adds no-store to an authenticated JSON response', async () => {
+  it('adds private, no-cache to an authenticated JSON response, and its ETag revalidates to a bare 304', async () => {
     const { status, headers, json } = await harness.request({
       host: 'alpha.shared.test',
       path: '/api/users/me',
@@ -68,17 +71,65 @@ describe('shared API: cache headers', () => {
     });
     expect(status).toBe(200);
     expect(json).toMatchObject({ name: 'user-of-alpha' });
-    expect(headers['cache-control']).toBe('no-store');
+    expect(headers['cache-control']).toBe('private, no-cache');
     expect(vary(headers)).toEqual(expect.arrayContaining(['host']));
+    expect(headers.etag).toBeTruthy();
+
+    const revalidated = await harness.request({
+      host: 'alpha.shared.test',
+      path: '/api/users/me',
+      headers: { ...auth, 'accept-encoding': 'gzip', 'if-none-match': String(headers.etag) },
+    });
+    expect(revalidated.status).toBe(304);
+    expect(revalidated.headers['cache-control']).toBeUndefined();
+    expect(vary(revalidated.headers)).toContain('host');
   });
 
-  it('adds no-store to an authenticated error response, and not to an anonymous one', async () => {
-    const authed = await harness.request({ host: 'beta.shared.test', path: '/api/users/me', headers: auth });
-    expect(authed.headers['cache-control']).toBe('no-store');
+  it('adds no Cache-Control to an authenticated error response or an anonymous one', async () => {
+    const authed = await harness.request({ host: 'beta.shared.test', path: '/api/nothing-here', headers: auth });
+    expect(authed.status).toBeGreaterThanOrEqual(400);
+    expect(authed.headers['cache-control']).toBeUndefined();
+    expect(vary(authed.headers)).toContain('host');
     const anonymous = await harness.request({ host: 'beta.shared.test', path: '/api/users/me' });
     expect(anonymous.status).toBe(401);
     expect(anonymous.headers['cache-control']).toBeUndefined();
     expect(vary(anonymous.headers)).toContain('host');
+  });
+
+  it('adds no Cache-Control outside the API, even with credentials, and still varies by Host', async () => {
+    const { headers } = await harness.request({
+      host: 'alpha.shared.test',
+      path: '/favicon.png',
+      headers: { cookie: 'immich_access_token=x' },
+    });
+    expect(headers['cache-control']).not.toBe('private, no-cache');
+    expect(vary(headers)).toContain('host');
+  });
+
+  it('varies the socket.io websocket handshake by Host', async () => {
+    const headers = await new Promise<Record<string, string | string[] | undefined>>((resolve, reject) => {
+      const req = request({
+        host: '127.0.0.1',
+        port: harness.port,
+        path: '/api/socket.io/?EIO=4&transport=websocket',
+        headers: {
+          host: 'alpha.shared.test',
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-version': '13',
+          'sec-websocket-key': Buffer.from('0123456789abcdef').toString('base64'),
+          'x-api-key': API_KEY,
+        },
+      });
+      req.on('upgrade', (res, socket) => {
+        socket.destroy();
+        resolve(res.headers);
+      });
+      req.on('response', (res) => reject(new Error(`no upgrade: ${res.statusCode}`)));
+      req.on('error', reject);
+      req.end();
+    });
+    expect(vary(headers)).toContain('host');
   });
 
   it('keeps the own Cache-Control of a thumbnail and varies it by Host', async () => {
@@ -123,7 +174,7 @@ describe('shared API: cache headers', () => {
       expect(status).toBe(200);
       expect(text).toBe(`${name} thumbnail bytes`);
       expect(headers['cache-control']).toMatch(/^private, max-age=86400/);
-      expect(headers['cache-control']).not.toContain('no-store');
+      expect(headers['cache-control']).not.toContain('no-cache');
       expect(vary(headers)).toContain('host');
     }
   });
@@ -134,9 +185,9 @@ describe('shared API: cache headers', () => {
       path: `/api/assets/${ASSET_ID}/original`,
       headers: auth,
     });
-    // The original file is not on disk: the answer is an error, which is no-store like any authenticated answer.
+    // The original file is not on disk: the answer is an error, which gets no Cache-Control from here.
     expect(status).toBeGreaterThanOrEqual(400);
-    expect(headers['cache-control']).toBe('no-store');
+    expect(headers['cache-control']).toBeUndefined();
     expect(vary(headers)).toContain('host');
   });
 });

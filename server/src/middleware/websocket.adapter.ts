@@ -4,6 +4,7 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
 import { ServerOptions } from 'socket.io';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { varyEngineHeaders } from 'src/tenancy/response-headers.js';
 import { isSharedApi, isSharedWorker } from 'src/tenancy/shared-mode.js';
 
 export class WebSocketAdapter extends IoAdapter {
@@ -18,6 +19,10 @@ export class WebSocketAdapter extends IoAdapter {
     // in which any member can fire server events in any other. A shared API stays out of it, and
     // so does a tenant's worker next to one: it has no socket clients, and the cluster spans tenants.
     if (isSharedApi() || isSharedWorker()) {
+      // The handshake and polling responses go out below the Express middleware: `Vary: Host` here.
+      if (isSharedApi()) {
+        varyEngineHeaders(server);
+      }
       return server;
     }
     const pubClient = new Redis(redis);

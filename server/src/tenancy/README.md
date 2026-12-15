@@ -55,12 +55,17 @@ between replicas for this: every replica checks its own sockets against the same
 socket outlives its tenant's eligibility by about 5 seconds plus a directory read. A directory
 that cannot answer refuses requests but does not close sockets.
 
-Every response, refusals and the probe included, carries `Vary: Host` (appended to what is
-there, so compression's `Accept-Encoding` stays), and a response to a request that carries
-credentials (an `Authorization`, cookie, API key, session or share header, or the same in the
-query) gets `Cache-Control: no-store` unless the route set its own: thumbnails and originals keep
-their `private, max-age=...`, and vary by host like everything else. A shared cache in front of the
-API therefore cannot give one tenant's answer to another. Both are set in `response-headers.ts`,
+Every response, refusals, the probe, 304s and static web assets included, carries `Vary: Host`
+(appended to what is there, so compression's `Accept-Encoding` stays, also when a route passes
+`Vary` to `writeHead`). The socket.io (engine.io) handshake and polling responses carry it too,
+set through the engine's `headers` event in `websocket.adapter.ts`. A successful API response
+(path under `/api/`, 2xx but not 204/206) to a request that carries credentials (an
+`Authorization`, cookie, API key, session or share header, or the same in the query) gets
+`Cache-Control: private, no-cache` unless the route set its own: a shared cache must not store it,
+a browser may store it but must revalidate, so `ETag` and 304 keep working. Thumbnails and originals
+keep their `private, max-age=...`. 304 responses and static web assets (immutable `/_app/` files,
+the favicon, the service worker) never get a `Cache-Control` from here. A shared cache in front of
+the API therefore cannot give one tenant's answer to another. This is in `response-headers.ts`,
 mounted by the tenant middleware, when the response head is written.
 
 The tenant is pinned on the request and put in the async context. `runAsTenant(tenant, fn)` and
