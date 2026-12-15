@@ -11,8 +11,19 @@ host of the tenant that is asked: the one in the Host header, and no other. The 
 own scheme stays valid, because that is where the app gets its answer on the device.
 */
 const MOBILE_REDIRECT = /^app\.immich:\/+oauth-callback(?:[?#]|$)/;
+// The raw value goes to the identity provider, so it has to name one host to every URL parser:
+// browsers read a backslash as a slash and drop tabs and newlines, RFC 3986 parsers do not.
+const isAmbiguous = (value: string): boolean =>
+  /[\\\s]/.test(value) ||
+  [...value].some((character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f;
+  });
 
 export const assertOwnRedirectUri = (redirectUri: string, tenant: Tenant): void => {
+  if (isAmbiguous(redirectUri)) {
+    throw new BadRequestException('Invalid redirect URI');
+  }
   if (MOBILE_REDIRECT.test(redirectUri)) {
     return;
   }
@@ -25,6 +36,8 @@ export const assertOwnRedirectUri = (redirectUri: string, tenant: Tenant): void 
   }
   if (
     (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    url.username !== '' ||
+    url.password !== '' ||
     url.hostname !== new URL(tenant.externalDomain).hostname
   ) {
     throw new BadRequestException('Invalid redirect URI');

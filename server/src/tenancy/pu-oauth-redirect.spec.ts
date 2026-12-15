@@ -32,6 +32,15 @@ describe('the redirect URI of an OAuth login on a shared API', () => {
     ['a script', 'javascript:alert(1)'],
     ['the app scheme with another path', 'app.immich:///other'],
     ['the app scheme as a user of another host', 'https://app.immich@beta.example.test/oauth-callback'],
+    // Browsers read a backslash as a slash and drop tabs and newlines, a strict RFC 3986 parser does
+    // not: the raw value goes to the identity provider, so it must mean one host to every reader.
+    ['a backslash before an @', String.raw`http://alpha.example.test\@beta.example.test/auth/login`],
+    ['a backslash as the path separator', String.raw`https://alpha.example.test\auth\login`],
+    ['a tab in the host', 'https://alpha.example.test\t/auth/login'],
+    ['a newline in the URL', 'https://alpha.example.test/auth/\nlogin'],
+    ['a leading space', ' https://alpha.example.test/auth/login'],
+    ['credentials before the own host', 'https://user:pw@alpha.example.test/auth/login'],
+    ['a control character', 'https://alpha.example.test/auth/\u{1}login'],
   ])('refuses %s with a 400', (_name, uri) => {
     expect(() => assertOwnRedirectUri(uri, alpha)).toThrow(BadRequestException);
   });
