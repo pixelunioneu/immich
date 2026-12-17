@@ -30,7 +30,7 @@
 
   let picking = $state(false);
 
-  const uploadOptions = $derived({ onReauthRequired, onUploadComplete });
+  const uploadOptions = $derived({ filenamePattern, maxBytes, onReauthRequired, onUploadComplete });
 
   const totalUploads = $derived($migrationUploadStore.length);
   const remainingUploads = migrationUploadStore.remainingUploads;
@@ -50,8 +50,6 @@
 
       void enqueueMigrationUploads({
         files,
-        filenamePattern,
-        maxBytes,
         existingUploadKeys,
         ...uploadOptions,
       }).catch((error) => {
@@ -122,7 +120,7 @@
               <span class="text-xs text-success">{$t('done')}</span>
             {:else if item.state === MigrationUploadState.ERROR}
               <Button shape="round" size="tiny" color="secondary" onclick={() => handleRetry(item.id, item.file)}>
-                {$t('action_common_update')}
+                {$t('retry')}
               </Button>
             {/if}
           </div>
