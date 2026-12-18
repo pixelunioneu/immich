@@ -871,6 +871,8 @@
   "delete": "Elimina",
   "delete_action_confirmation_message": "Vuoi davvero eliminare questa risorsa? Questa azione sposterà la risorsa nel cestino del server e ti chiederà se desideri eliminarla dal dispositivo",
   "delete_action_prompt": "{count} eliminati",
+  "delete_account": "Elimina account",
+  "delete_account_subtitle": "Richiedi l'eliminazione del tuo account PixelUnion",
   "delete_album": "Elimina album",
   "delete_api_key_prompt": "Sei sicuro di voler eliminare questa chiave API?",
   "delete_dialog_alert": "Questi oggetti saranno eliminati definitivamente da Immich e dal tuo dispositivo",

@@ -864,6 +864,8 @@
   "delete": "Löschen",
   "delete_action_confirmation_message": "Bist du sicher, dass du dieses Objekt löschen willst? Diese Aktion wird das Objekt in den Papierkorb des Servers verschieben und fragen, ob du es lokal löschen willst",
   "delete_action_prompt": "{count} gelöscht",
+  "delete_account": "Konto löschen",
+  "delete_account_subtitle": "Löschung deines PixelUnion-Kontos beantragen",
   "delete_album": "Album löschen",
   "delete_api_key_prompt": "Bist du sicher, dass du diesen API-Schlüssel löschen willst?",
   "delete_dialog_alert": "Diese Elemente werden unwiderruflich von Immich und dem Gerät entfernt",

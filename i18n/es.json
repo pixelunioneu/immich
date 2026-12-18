@@ -871,6 +871,8 @@
   "delete": "Eliminar",
   "delete_action_confirmation_message": "¿Está seguro que desea eliminar este recurso? Esta acción lo moverá a la papelera del servidor y le preguntará si desea eliminarlo localmente",
   "delete_action_prompt": "{count} eliminados",
+  "delete_account": "Eliminar cuenta",
+  "delete_account_subtitle": "Solicitar la eliminación de tu cuenta de PixelUnion",
   "delete_album": "Eliminar álbum",
   "delete_api_key_prompt": "¿Está seguro de que desea eliminar esta clave API?",
   "delete_dialog_alert": "Estos elementos serán eliminados permanentemente de Immich y de tu dispositivo",
