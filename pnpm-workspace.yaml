@@ -40,6 +40,9 @@ overrides:
   # SENTRY_DSN set the server's Prometheus metrics came out empty, and web's vitest got a
   # second instance. Drop this once Sentry supports @opentelemetry/api 1.10.
   '@opentelemetry/api': 1.10.0
+  # PixelUnion: CVE-2026-140097 (GHSA-p4f5-76q4-ffq7), dev-server RCE fixed in 8.3.7.
+  # Drop once every workspace package resolves vite >= 8.3.7 on its own.
+  'vite@>=8.3.0 <8.3.7': 8.3.7
 packageExtensions:
   nestjs-kysely:
     dependencies:
