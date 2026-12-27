@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart' hide Store;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/services/pu_login.service.dart';
 import 'package:immich_mobile/widgets/settings/advanced_settings.dart';
 import 'package:immich_mobile/widgets/settings/asset_list_settings/asset_list_settings.dart';
 import 'package:immich_mobile/widgets/settings/asset_viewer_settings/asset_viewer_settings.dart';
@@ -19,6 +23,7 @@ import 'package:immich_mobile/widgets/settings/notification_setting.dart';
 import 'package:immich_mobile/widgets/settings/passkey_settings.dart';
 import 'package:immich_mobile/widgets/settings/preference_settings/preference_setting.dart';
 import 'package:immich_ui/immich_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 enum SettingSection {
   advanced(Icons.build_outlined),
@@ -86,6 +91,16 @@ enum SettingSection {
   const SettingSection(this.icon);
 }
 
+/// The deletion flow lives on the PixelUnion portal. App Review Guideline 5.1.1(v) wants deletion to be
+/// startable from inside the app, and the link has to land directly on the deletion page. Keep the
+/// trailing slash: the portal uses `trailingSlash: 'always'`.
+Future<void> _openDeleteAccountPage() async {
+  final uri = Uri.parse('${PuLoginService.portalBaseUrl}/account/delete/');
+  if (await canLaunchUrl(uri)) {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+}
+
 @RoutePage()
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -132,6 +147,16 @@ class _MobileLayout extends ConsumerWidget {
         onTap: () => context.pushRoute(const WhatsNewRoute()),
       ),
     );
+    if (CurrentPlatform.isIOS && ref.watch(authProvider).isAuthenticated) {
+      settings.add(
+        SettingsCard(
+          icon: Icons.delete_outline,
+          title: context.t.delete_account,
+          subtitle: context.t.delete_account_subtitle,
+          onTap: () => unawaited(_openDeleteAccountPage()),
+        ),
+      );
+    }
     return ListView(padding: const EdgeInsets.only(top: 10.0, bottom: 60), children: [...settings]);
   }
 }
@@ -168,6 +193,14 @@ class _TabletLayout extends HookConsumerWidget {
                   onTap: () => context.pushRoute(const WhatsNewRoute()),
                 ),
               ),
+              if (CurrentPlatform.isIOS && ref.watch(authProvider).isAuthenticated)
+                SliverToBoxAdapter(
+                  child: ListTile(
+                    title: Text(context.t.delete_account),
+                    leading: const Icon(Icons.delete_outline),
+                    onTap: () => unawaited(_openDeleteAccountPage()),
+                  ),
+                ),
             ],
           ),
         ),

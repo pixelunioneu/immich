@@ -14,6 +14,7 @@ import 'package:immich_mobile/data/store/passkey.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/models/auth/login_response.model.dart';
@@ -67,6 +68,40 @@ class LoginForm extends HookConsumerWidget {
       return StaticTranslations.instance.login_form_err_invalid_url;
     }
     return null;
+  }
+
+  /// "No account? Register" row. Hidden on iOS: the iOS app is a free companion to a subscription
+  /// bought on the website (App Review Guideline 3.1.3(f)), so it must not point to a purchase.
+  Widget _buildRegisterRow(BuildContext context, {bool showIcon = false}) {
+    if (CurrentPlatform.isIOS) {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: ImmichSpacing.md, bottom: ImmichSpacing.sm),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (showIcon) ...[
+            Icon(Icons.person_add_outlined, size: 18, color: context.primaryColor),
+            const SizedBox(width: 6),
+          ],
+          Text(context.t.login_form_no_account, style: context.textTheme.bodyMedium),
+          GestureDetector(
+            onTap: () async {
+              final uri = Uri.parse('https://pixelunion.eu/#pricing');
+              if (await canLaunchUrl(uri)) {
+                unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+              }
+            },
+            child: Text(
+              context.t.login_form_register,
+              style: TextStyle(color: context.primaryColor, fontWeight: FontWeight.bold, fontFamily: 'GoogleSansCode'),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   String? _validateEmail(String? email) {
@@ -578,17 +613,20 @@ class LoginForm extends HookConsumerWidget {
             onPressed: portalLogin,
             onLongPress: onShowManual,
           ),
-          const SizedBox(height: 10),
-          ImmichTextButton(
-            labelText: context.t.login_form_create_environment,
-            variant: ImmichVariant.ghost,
-            onPressed: () async {
-              final uri = Uri.parse(_registerUrl);
-              if (await canLaunchUrl(uri)) {
-                unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
-              }
-            },
-          ),
+          // No call to action to buy on iOS (App Review Guideline 3.1.3(f)).
+          if (!CurrentPlatform.isIOS) ...[
+            const SizedBox(height: 10),
+            ImmichTextButton(
+              labelText: context.t.login_form_create_environment,
+              variant: ImmichVariant.ghost,
+              onPressed: () async {
+                final uri = Uri.parse(_registerUrl);
+                if (await canLaunchUrl(uri)) {
+                  unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+                }
+              },
+            ),
+          ],
         ],
       );
     }
@@ -613,33 +651,7 @@ class LoginForm extends HookConsumerWidget {
                     onSubmit: (_) => form.submit(),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.only(top: ImmichSpacing.md, bottom: ImmichSpacing.sm),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.person_add_outlined, size: 18, color: context.primaryColor),
-                      const SizedBox(width: 6),
-                      Text(context.t.login_form_no_account, style: context.textTheme.bodyMedium),
-                      GestureDetector(
-                        onTap: () async {
-                          final uri = Uri.parse('https://pixelunion.eu/#pricing');
-                          if (await canLaunchUrl(uri)) {
-                            unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
-                          }
-                        },
-                        child: Text(
-                          context.t.login_form_register,
-                          style: TextStyle(
-                            color: context.primaryColor,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'GoogleSansCode',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                _buildRegisterRow(context, showIcon: true),
                 ImmichTextButton(
                   labelText: context.t.back,
                   icon: Icons.arrow_back,
@@ -723,31 +735,7 @@ class LoginForm extends HookConsumerWidget {
                   ),
                 if (!isOauthEnable.value && !isPasswordLoginEnable.value && !isPasskeyEnable.value)
                   Center(child: Text(context.t.login_disabled)),
-                Padding(
-                  padding: const EdgeInsets.only(top: ImmichSpacing.md, bottom: ImmichSpacing.sm),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(context.t.login_form_no_account, style: context.textTheme.bodyMedium),
-                      GestureDetector(
-                        onTap: () async {
-                          final uri = Uri.parse('https://pixelunion.eu/#pricing');
-                          if (await canLaunchUrl(uri)) {
-                            unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
-                          }
-                        },
-                        child: Text(
-                          context.t.login_form_register,
-                          style: TextStyle(
-                            color: context.primaryColor,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'GoogleSansCode',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                _buildRegisterRow(context),
                 ImmichTextButton(
                   labelText: context.t.back,
                   icon: Icons.arrow_back,

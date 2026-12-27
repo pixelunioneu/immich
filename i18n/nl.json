@@ -871,6 +871,8 @@
   "delete": "Verwijder",
   "delete_action_confirmation_message": "Weet je zeker dat je dit item wilt verwijderen? Deze actie zorgt ervoor dat het item naar de prullenbak van de server wordt verplaatst en je wordt gevraagd of je deze ook lokaal wilt verwijderen",
   "delete_action_prompt": "{count} verwijderd",
+  "delete_account": "Account verwijderen",
+  "delete_account_subtitle": "Verzoek om verwijdering van je PixelUnion-account",
   "delete_album": "Album verwijderen",
   "delete_api_key_prompt": "Weet je zeker dat je deze API-sleutel wilt verwijderen?",
   "delete_dialog_alert": "Deze items zullen permanent verwijderd worden van Immich en je apparaat",

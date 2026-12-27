@@ -871,6 +871,8 @@
   "delete": "Supprimer",
   "delete_action_confirmation_message": "Êtes-vous sûr de vouloir supprimer ce média ? Cela déplacera le média dans la poubelle du serveur et vous demandera si vous voulez le supprimer localement",
   "delete_action_prompt": "{count} supprimé(s)",
+  "delete_account": "Supprimer le compte",
+  "delete_account_subtitle": "Demander la suppression de votre compte PixelUnion",
   "delete_album": "Supprimer l'album",
   "delete_api_key_prompt": "Voulez-vous vraiment supprimer cette clé API ?",
   "delete_dialog_alert": "Ces médias seront définitivement supprimés de Immich et de votre appareil",
