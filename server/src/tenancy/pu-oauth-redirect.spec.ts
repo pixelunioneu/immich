@@ -14,6 +14,13 @@ describe('the redirect URI of an OAuth login on a shared API', () => {
     'app.immich:///oauth-callback',
     'app.immich:/oauth-callback',
     'app.immich://oauth-callback?x=1',
+    'app.immich:////oauth-callback',
+    'app.immich:///oauth-callback?redirect=https://beta.example.test/',
+    'app.immich:///oauth-callback#https://beta.example.test/',
+    'https://alpha.example.test/auth/login?r=https://beta.example.test/',
+    'https://alpha.example.test/auth/login#https://beta.example.test/',
+    'https://alpha.example.test#@beta.example.test/',
+    'https://alpha.example.test/@beta.example.test/',
   ])('accepts %s', (uri) => {
     expect(() => assertOwnRedirectUri(uri, alpha)).not.toThrow();
   });
@@ -41,6 +48,22 @@ describe('the redirect URI of an OAuth login on a shared API', () => {
     ['a leading space', ' https://alpha.example.test/auth/login'],
     ['credentials before the own host', 'https://user:pw@alpha.example.test/auth/login'],
     ['a control character', 'https://alpha.example.test/auth/\u{1}login'],
+    ['a percent-encoded letter of another tenant', 'https://%62eta.example.test/auth/login'],
+    ['percent-encoded dots of another tenant', 'https://beta%2eexample%2etest/auth/login'],
+    ['a percent-encoded @ between two hosts', 'https://alpha.example.test%40beta.example.test/auth/login'],
+    ['percent-encoded slashes before an @', 'https://alpha.example.test%2f%2f@beta.example.test/auth/login'],
+    ['ideographic full stops in another tenant', 'https://beta\u{3002}example\u{3002}test/auth/login'],
+    ['fullwidth letters of another tenant', 'https://\u{FF42}\u{FF45}\u{FF54}\u{FF41}.example.test/auth/login'],
+    ['another tenant with a trailing dot', 'https://beta.example.test./auth/login'],
+    ['the own host with a trailing dot', 'https://alpha.example.test./auth/login'],
+    ['another tenant below the own host name', 'https://alpha.example.test.beta.example.test/auth/login'],
+    ['the app scheme with another tenant as its host', 'app.immich://beta.example.test/oauth-callback'],
+    ['the app scheme with another tenant after an @', 'app.immich://oauth-callback@beta.example.test/'],
+    ['the app scheme with a path behind the callback', 'app.immich:///oauth-callback/../../x'],
+    ['the app scheme with a longer callback name', 'app.immich:///oauth-callbackX'],
+    ['the app scheme in capitals', 'APP.IMMICH:///oauth-callback'],
+    ['another tenant with the app callback in its query', 'https://beta.example.test/?u=app.immich:///oauth-callback'],
+    ['another tenant with the app callback in its fragment', 'https://beta.example.test/#app.immich:///oauth-callback'],
   ])('refuses %s with a 400', (_name, uri) => {
     expect(() => assertOwnRedirectUri(uri, alpha)).toThrow(BadRequestException);
   });

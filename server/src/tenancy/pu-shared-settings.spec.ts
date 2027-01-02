@@ -1,3 +1,5 @@
+import { EnvSchema } from 'src/dtos/env.dto.js';
+import { isSharedApi } from 'src/tenancy/shared-mode.js';
 import {
   apiEventChannelPattern,
   fillTemplate,
@@ -114,6 +116,59 @@ describe('shared mode settings', () => {
     ['that is also a shared API', { ...api, PU_SHARED_WORKER: true }, ['api']],
   ])('refuses a worker %s', (_name, dto, workers) => {
     expect(() => parseSharedSettings(dto, { workers })).toThrow(/Invalid shared mode settings/);
+  });
+});
+
+/** Hot paths read the switch straight from the environment; start-up reads it through the env schema. */
+describe('the shared mode switch', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ...['true', 'TRUE', 'True', '1', 'yes', 'YES', 'on', 'y', 'enabled'].map((raw) => [raw, true] as const),
+    ...['false', 'FALSE', '0', 'no', 'off', 'n', 'disabled'].map((raw) => [raw, false] as const),
+  ])('reads %j as %s at start-up and on hot paths', (raw, expected) => {
+    vi.stubEnv('PU_SHARED_API', raw);
+    expect(EnvSchema.parse({ PU_SHARED_API: raw }).PU_SHARED_API).toBe(expected);
+    expect(isSharedApi()).toBe(expected);
+  });
+
+  it.each(['', 'maybe', '2', 'null', ' true', 'true ', ' 1 ', '\ttrue', 'true\n'])(
+    'refuses %j at start-up and reads it as off on hot paths',
+    (raw) => {
+      vi.stubEnv('PU_SHARED_API', raw);
+      expect(EnvSchema.safeParse({ PU_SHARED_API: raw }).success).toBe(false);
+      expect(isSharedApi()).toBe(false);
+    },
+  );
+
+  it('refuses an empty worker switch', () => {
+    expect(EnvSchema.safeParse({ PU_SHARED_WORKER: '' }).success).toBe(false);
+  });
+});
+
+describe('secrets in start-up errors', () => {
+  const secret = 'Zx9-HUNTER-secret-pw';
+
+  it('does not print the directory password in a settings error', () => {
+    let message = '';
+    try {
+      parseSharedSettings({ ...api, PU_SHARED_DIRECTORY_PASSWORD: secret, PU_SHARED_CELL: 'Bad Cell' }, apiWorkers);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/Invalid shared mode settings/);
+    expect(message).not.toContain(secret);
+  });
+
+  it('does not print a value in an env schema error', () => {
+    const result = EnvSchema.safeParse({
+      PU_SHARED_DIRECTORY_MAX_STALE_SECONDS: secret,
+      PU_SHARED_DIRECTORY_PASSWORD: secret,
+    });
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result.error?.issues)).not.toContain(secret);
   });
 });
 
