@@ -1,6 +1,16 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -32,21 +42,43 @@ interface Reply {
   json: any;
 }
 
-const multipart = (fields: Record<string, string>, file: { field: string; filename: string; bytes: Buffer }) => {
+interface FilePart {
+  field: string;
+  filename: string;
+  bytes: Buffer;
+}
+
+const multipart = (fields: Record<string, string>, ...files: FilePart[]) => {
   const boundary = `----pu${randomBytes(8).toString('hex')}`;
   const parts: Buffer[] = [];
   for (const [name, value] of Object.entries(fields)) {
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
   }
-  parts.push(
-    Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="${file.field}"; filename="${file.filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
-    ),
-    file.bytes,
-    Buffer.from(`\r\n--${boundary}--\r\n`),
-  );
+  for (const file of files) {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${file.field}"; filename="${file.filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      ),
+      file.bytes,
+      Buffer.from('\r\n'),
+    );
+  }
+  parts.push(Buffer.from(`--${boundary}--\r\n`));
   return { body: Buffer.concat(parts), contentType: `multipart/form-data; boundary=${boundary}` };
 };
+
+/** Every path under a root. */
+const pathsUnder = (root: string): string[] =>
+  readdirSync(root, { recursive: true, encoding: 'utf8' }).map((name) => join(root, name));
+
+/** Every path under a root with what would change if anything wrote to it. */
+const snapshot = (root: string) =>
+  pathsUnder(root)
+    .toSorted()
+    .map((path) => {
+      const { size, mtimeMs, ino } = lstatSync(path);
+      return { path, size, mtimeMs, ino };
+    });
 
 const jpeg = (background: string) =>
   sharp({ create: { width: 600, height: 600, channels: 3, background } })
@@ -69,6 +101,11 @@ describe('shared API: files of two tenants', () => {
         rmSync(join(dir, '.immich'), { force: true });
       }
     }
+  };
+
+  const seedSidecar = async (tenant: SharedTenant, assetId: string, path: string) => {
+    const { AssetFileType } = await import('src/enum.js');
+    await tenant.db.insertInto('asset_file').values({ assetId, path, type: AssetFileType.Sidecar }).execute();
   };
 
   const request = (
@@ -173,6 +210,21 @@ describe('shared API: files of two tenants', () => {
         } as never)
         .execute();
     }
+  };
+
+  /** An upload by alpha of a file, and optionally a sidecar, with the names the client chose. */
+  const uploadNamed = (filename: string, sidecar?: string) => {
+    const { body, contentType } = multipart(
+      {
+        deviceAssetId: `named-${randomUUID()}`,
+        deviceId: 'device',
+        fileCreatedAt: '2024-04-01T00:00:00.000Z',
+        fileModifiedAt: '2024-04-01T00:00:00.000Z',
+      },
+      { field: 'assetData', filename, bytes: Buffer.from(`alpha upload ${randomUUID()}`) },
+      ...(sidecar ? [{ field: 'sidecarData', filename: sidecar, bytes: Buffer.from('<x:xmpmeta/>') }] : []),
+    );
+    return request(alpha, '/api/assets', { method: 'POST', headers: { 'content-type': contentType }, body });
   };
 
   beforeAll(async () => {
@@ -584,6 +636,296 @@ describe('shared API: files of two tenants', () => {
       } finally {
         markers(beta, true);
       }
+    });
+  });
+
+  describe('a download that does not finish', () => {
+    const ID = '66666666-6666-4666-8666-666666666666';
+    const PATH = `upload/${USER_ID}/dl/cd/big.jpg`;
+    const SIZE = 8 * 1024 * 1024;
+    const ABORT_AFTER = 256 * 1024;
+    // Random, so that only the right file, from its first byte, can be taken for a prefix of it.
+    const files = new Map<string, Buffer>();
+
+    beforeAll(async () => {
+      for (const tenant of [alpha, beta]) {
+        files.set(tenant.name, randomBytes(SIZE));
+        put(tenant, PATH, files.get(tenant.name)!);
+        await seedAsset(tenant, { id: ID, originalPath: `/data/${PATH}` });
+      }
+    });
+
+    /** Reads at least `ABORT_AFTER` bytes of an answer and then drops the connection. */
+    const abort = (tenant: SharedTenant, path: string, body?: string) =>
+      new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: harness.port,
+            method: body ? 'POST' : 'GET',
+            path,
+            headers: {
+              'x-api-key': API_KEY,
+              host: tenant.host,
+              ...(body && { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) }),
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            let received = 0;
+            const done = () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) });
+            res.on('data', (chunk: Buffer) => {
+              chunks.push(chunk);
+              received += chunk.length;
+              if (received < ABORT_AFTER) {
+                return;
+              }
+              done();
+              req.destroy();
+            });
+            res.on('end', done);
+          },
+        );
+        req.on('error', reject);
+        req.end(body);
+      });
+
+    const servesBothInFull = async () => {
+      for (const tenant of [alpha, beta]) {
+        const reply = await request(tenant, `/api/assets/${ID}/original`);
+        expect(reply.status).toBe(200);
+        expect(reply.body.equals(files.get(tenant.name)!)).toBe(true);
+      }
+    };
+
+    it('gives the start of the own original to each, and both are served in full afterwards', async () => {
+      await Promise.all(
+        Array.from({ length: 20 }, async (_, index) => {
+          const tenant = index % 2 === 0 ? alpha : beta;
+          const { status, body } = await abort(tenant, `/api/assets/${ID}/original`);
+          expect(status).toBe(200);
+          expect(body.length).toBeLessThan(SIZE);
+          expect(body.equals(files.get(tenant.name)!.subarray(0, body.length))).toBe(true);
+        }),
+      );
+      await servesBothInFull();
+    }, 60_000);
+
+    it('puts only the own bytes in an archive that is dropped halfway', async () => {
+      const { status, body } = await abort(alpha, '/api/download/archive', JSON.stringify({ assetIds: [ID] }));
+      expect(status).toBe(200);
+      expect(body.length).toBeLessThan(SIZE);
+      expect(body.includes(files.get('alpha')!.subarray(0, 1024))).toBe(true);
+      expect(body.includes(files.get('beta')!.subarray(0, 1024))).toBe(false);
+      await servesBothInFull();
+    }, 60_000);
+
+    it('leaves a file that only beta has at that path out of an archive of alpha, and keeps serving', async () => {
+      const missing = '77777777-7777-4777-8777-777777777777';
+      const path = `upload/${USER_ID}/dl/cd/gone.jpg`;
+      put(beta, path, BETA_ORIGINAL);
+      await seedAsset(alpha, { id: missing, originalPath: `/data/${path}` });
+
+      const reply = await request(alpha, '/api/download/archive', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ assetIds: [missing, ID] }),
+      });
+      expect(reply.status).toBe(200);
+      expect(reply.body.includes(files.get('alpha')!)).toBe(true);
+      expect(reply.body.includes(Buffer.from(BETA_SECRET))).toBe(false);
+      await servesBothInFull();
+    }, 60_000);
+  });
+
+  describe('upload file names', () => {
+    let escapeDir: string;
+
+    beforeAll(() => {
+      escapeDir = mkdtempSync(join(tmpdir(), 'immich-escape-'));
+    });
+
+    afterAll(() => {
+      rmSync(escapeDir, { recursive: true, force: true });
+    });
+
+    // Functions, because the directories are only there once the tests run.
+    it.each<[string, number, () => string, string?]>([
+      ['a climb to a directory outside', 201, () => `../../../../../..${escapeDir}/escape.jpg`],
+      ['an absolute path outside', 201, () => `${escapeDir}/escape.jpg`],
+      ['a climb into the media root of beta', 201, () => '../../../../../beta/upload/planted.jpg'],
+      ['an absolute path into the media root of beta', 201, () => join(beta.mediaRoot, 'upload', 'planted.jpg')],
+      ['two dots', 400, () => '..'],
+      ['a NUL byte in the extension', 400, () => 'x.jp\0g'],
+      ['a NUL byte before a separator', 400, () => 'x\0/../../beta/x.jpg'],
+      ['a climb after a directory', 201, () => 'sub/../../../../../beta/upload/x.jpg'],
+      ['a sidecar name that climbs', 201, () => 'plain.jpg', '../../../../../beta/upload/x.xmp'],
+      ['a plain name in a subdirectory', 201, () => 'sub/plain.jpg'],
+    ])('writes nothing outside the root of alpha for %s, answering %i', async (_name, status, filename, sidecar) => {
+      const betaBefore = snapshot(beta.mediaRoot);
+      const before = new Set(pathsUnder(harness.directory));
+
+      const reply = await uploadNamed(filename(), sidecar);
+      expect(reply.status, reply.text).toBe(status);
+
+      expect(snapshot(beta.mediaRoot)).toEqual(betaBefore);
+      expect(readdirSync(escapeDir)).toEqual([]);
+      const added = pathsUnder(harness.directory).filter((path) => !before.has(path));
+      expect(added.filter((path) => !path.startsWith(`${alpha.mediaRoot}/`))).toEqual([]);
+
+      // What was accepted is stored under a name the server chose; a refused upload has no id and no row.
+      const stored = await alpha.db
+        .selectFrom('asset')
+        .select('originalPath')
+        .where('id', '=', reply.json.id ?? randomUUID())
+        .execute();
+      expect(stored).toHaveLength(status === 201 ? 1 : 0);
+      for (const { originalPath } of stored) {
+        expect(originalPath.startsWith(`/data/upload/${USER_ID}/`)).toBe(true);
+        expect(originalPath).not.toContain('..');
+      }
+
+      const sidecars = await alpha.db
+        .selectFrom('asset_file')
+        .select('path')
+        .where('assetId', '=', reply.json.id ?? randomUUID())
+        .where('path', 'like', '%.xmp')
+        .execute();
+      expect(sidecars).toHaveLength(sidecar ? 1 : 0);
+      for (const { path } of sidecars) {
+        expect(path.startsWith(`/data/upload/${USER_ID}/`)).toBe(true);
+        expect(path).not.toContain('..');
+      }
+    });
+  });
+
+  describe('HLS segment names', () => {
+    const ASSET_ID = '88888888-8888-4888-8888-888888888881';
+    const SESSION_ID = '88888888-8888-4888-8888-888888888882';
+    const INIT = Buffer.from('alpha init segment bytes');
+    const CLIMB = `${'../'.repeat(40)}beta/upload/${USER_ID}/hls/b.mp4`;
+    const segment = (name: string) => `/api/assets/${ASSET_ID}/video/stream/${SESSION_ID}/0/${name}`;
+    let variantDir: string;
+
+    beforeAll(async () => {
+      await seedAsset(alpha, { id: ASSET_ID, originalPath: `/data/upload/${USER_ID}/hls/a.mp4` });
+      await alpha.db
+        .insertInto('video_stream_session')
+        .values({ id: SESSION_ID, assetId: ASSET_ID, expiresAt: new Date(Date.now() + 3_600_000) })
+        .execute();
+      put(beta, `upload/${USER_ID}/hls/b.mp4`, BETA_ORIGINAL);
+
+      const { StorageCore } = await import('src/cores/storage.core.js');
+      const { runAsTenant } = await import('src/tenancy/tenant-context.js');
+      // Only the media location of the tenant in context is read for this.
+      variantDir = runAsTenant({ name: 'alpha', mediaLocation: '/data' } as never, () =>
+        StorageCore.getHlsVariantFolder({ ownerId: USER_ID, sessionId: SESSION_ID, variantIndex: 0 }),
+      );
+      put(alpha, `${variantDir.replace('/data/', '')}/init.mp4`, INIT);
+    });
+
+    it('serves the own init segment', async () => {
+      const reply = await request(alpha, segment('init.mp4'));
+      expect(reply.status, reply.text).toBe(200);
+      expect(reply.body).toEqual(INIT);
+    });
+
+    it('refuses a segment name that climbs', async () => {
+      const reply = await request(alpha, segment(encodeURIComponent(CLIMB)));
+      expect(reply.status).toBe(400);
+      expect(reply.body.includes(Buffer.from(BETA_SECRET))).toBe(false);
+    });
+
+    it('refuses the joined path of such a name in the storage layer too', async () => {
+      const { StorageRepository } = await import('src/repositories/storage.repository.js');
+      const { runAsTenant } = await import('src/tenancy/tenant-context.js');
+      const { TenantRegistry } = await import('src/tenancy/tenant-registry.js');
+      const storage = harness.app.get(StorageRepository, { strict: false });
+      const tenant = await harness.app.get(TenantRegistry).resolve('alpha');
+      // Joined as the segment service joins them, which takes the path out of the media location.
+      const joined = join(variantDir, CLIMB);
+
+      await expect(runAsTenant(tenant, () => storage.checkFileExists(joined))).resolves.toBe(false);
+      await expect(runAsTenant(tenant, () => storage.readFile(joined))).rejects.toThrow('outside the media location');
+    });
+  });
+
+  describe('sidecar copy', () => {
+    const ALPHA_XMP = Buffer.from('<x:xmpmeta>alpha sidecar</x:xmpmeta>');
+    const BETA_XMP = Buffer.from(`<x:xmpmeta>${BETA_SECRET} sidecar</x:xmpmeta>`);
+    const FOLDER = `upload/${USER_ID}/xmp`;
+    const BETA_FOLDER = `upload/${USER_ID}/xmp-beta`;
+    const SOURCE = `/data/${FOLDER}/source.xmp`;
+
+    beforeAll(() => {
+      put(alpha, `${FOLDER}/source.xmp`, ALPHA_XMP);
+      put(beta, `${BETA_FOLDER}/b.jpg`, BETA_ORIGINAL);
+      put(beta, `${BETA_FOLDER}/b.jpg.xmp`, BETA_XMP);
+      const link = (target: string, path: string) =>
+        symlinkSync(join(beta.mediaRoot, BETA_FOLDER, target), join(alpha.mediaRoot, FOLDER, path));
+      link('', 'linked-dir');
+      link('b.jpg.xmp', 'linked-target.xmp');
+      link('b.jpg.xmp', 'linked-source.xmp');
+    });
+
+    /** Two assets of alpha, and a copy of the sidecar from the first to the second. */
+    const copy = async (paths: { source: string; target: string; targetSidecar?: string }) => {
+      const sourceId = randomUUID();
+      const targetId = randomUUID();
+      await seedAsset(alpha, { id: sourceId, originalPath: `/data/${FOLDER}/source.jpg` });
+      await seedSidecar(alpha, sourceId, paths.source);
+      await seedAsset(alpha, { id: targetId, originalPath: paths.target });
+      if (paths.targetSidecar) {
+        await seedSidecar(alpha, targetId, paths.targetSidecar);
+      }
+      const reply = await request(alpha, '/api/assets/copy', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sourceId, targetId, sharedLinks: false, albums: false, stack: false, favorite: false }),
+      });
+      const sidecars = await alpha.db
+        .selectFrom('asset_file')
+        .select(['id', 'path'])
+        .where('assetId', '=', targetId)
+        .execute();
+      return { reply, sidecars };
+    };
+
+    it('copies a sidecar next to the target, and serves it as the own bytes', async () => {
+      const { reply, sidecars } = await copy({ source: SOURCE, target: `/data/${FOLDER}/plain.jpg` });
+      expect(reply.status).toBe(204);
+      expect(readFileSync(join(alpha.mediaRoot, FOLDER, 'plain.jpg.xmp'))).toEqual(ALPHA_XMP);
+      expect(await bodyOf(alpha, `/api/asset-files/${sidecars[0].id}/download`)).toEqual(ALPHA_XMP);
+    });
+
+    it.each([
+      ['the target climbs into beta', { source: SOURCE, target: `/data/../beta/${BETA_FOLDER}/b.jpg` }],
+      ['the target is in a directory linked to beta', { source: SOURCE, target: `/data/${FOLDER}/linked-dir/b.jpg` }],
+      [
+        'the source sidecar is a link to beta',
+        { source: `/data/${FOLDER}/linked-source.xmp`, target: `/data/${FOLDER}/last.jpg` },
+      ],
+    ])('refuses the copy, and changes nothing of beta, when %s', async (_name, paths) => {
+      const betaBefore = snapshot(beta.mediaRoot);
+      const { reply, sidecars } = await copy(paths);
+
+      expect(reply.status).toBeGreaterThanOrEqual(400);
+      expect(sidecars).toEqual([]);
+      expect(snapshot(beta.mediaRoot)).toEqual(betaBefore);
+    });
+
+    it('replaces a target sidecar that is a link to beta, without writing through it', async () => {
+      const betaBefore = snapshot(beta.mediaRoot);
+      const { reply, sidecars } = await copy({
+        source: SOURCE,
+        target: `/data/${FOLDER}/other.jpg`,
+        targetSidecar: `/data/${FOLDER}/linked-target.xmp`,
+      });
+
+      expect(reply.status).toBe(204);
+      expect(snapshot(beta.mediaRoot)).toEqual(betaBefore);
+      expect(readFileSync(join(beta.mediaRoot, BETA_FOLDER, 'b.jpg.xmp'))).toEqual(BETA_XMP);
+      expect(await bodyOf(alpha, `/api/asset-files/${sidecars[0].id}/download`)).toEqual(ALPHA_XMP);
     });
   });
 });

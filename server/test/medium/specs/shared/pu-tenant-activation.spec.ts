@@ -19,7 +19,9 @@ describe('shared API: activation checks on the tenant database', () => {
   let harness: SharedHarness;
 
   beforeAll(async () => {
-    harness = await startSharedApi({ tenants: ['alpha', 'beta', 'behind', 'ahead', 'moved', 'relative'] });
+    harness = await startSharedApi({
+      tenants: ['alpha', 'beta', 'behind', 'ahead', 'moved', 'relative', 'closed', 'outsider', 'unread', 'unplaced'],
+    });
 
     for (const tenant of Object.values(harness.tenants)) {
       await seedUser(tenant, {
@@ -61,6 +63,14 @@ describe('shared API: activation checks on the tenant database', () => {
       .insertInto('asset_file')
       .values({ assetId, type: AssetFileType.Thumbnail, path: 'upload/thumbs/a.webp' })
       .execute();
+
+    // Rights that are missing: to connect to the database, to become the tenant role, and to read what is checked.
+    const { closed, outsider, unread, unplaced } = harness.tenants;
+    const { login } = harness.names;
+    await sql`REVOKE CONNECT ON DATABASE ${sql.id(closed.database)} FROM ${sql.id(login)}`.execute(closed.db);
+    await sql`REVOKE ${sql.id(outsider.role)} FROM ${sql.id(login)}`.execute(outsider.db);
+    await sql`REVOKE ALL ON kysely_migrations FROM ${sql.id(unread.role)}`.execute(unread.db);
+    await sql`REVOKE ALL ON system_metadata FROM ${sql.id(unplaced.role)}`.execute(unplaced.db);
   }, 180_000);
 
   afterAll(async () => {
@@ -89,12 +99,40 @@ describe('shared API: activation checks on the tenant database', () => {
     ['a migration is applied that this build does not know', 'ahead'],
     ['the recorded media location is another one', 'moved'],
     ['stored paths do not carry the media location', 'relative'],
+    ['the login may not connect to its database', 'closed'],
+    ['the login is not a member of its role', 'outsider'],
+    ['its role may not read the applied migrations', 'unread'],
+    ['its role may not read the system metadata', 'unplaced'],
   ])('refuses a tenant when %s', async (_reason, name) => {
     const { status, json, text } = await getMe(name);
     expect(status).toBe(503);
     expect(json).toEqual({ message: 'Service Unavailable', statusCode: 503 });
     expect(text).not.toContain('user-of-');
   });
+
+  it.each([
+    ['closed', 'check_failed:database'],
+    ['outsider', 'check_failed:database'],
+    ['unread', 'check_failed:schema'],
+    ['unplaced', 'check_failed:media-location'],
+  ])('refuses %s in the check that first needs the missing right', async (name, reason) => {
+    await expect(harness.app.get(TenantRegistry).resolve(name)).rejects.toMatchObject({ status: 503, reason });
+  });
+
+  it('serves a tenant once the login may connect to its database again, without a restart', async () => {
+    const { closed } = harness.tenants;
+    await expect(getMe('closed')).resolves.toMatchObject({ status: 503 });
+
+    await sql`GRANT CONNECT ON DATABASE ${sql.id(closed.database)} TO ${sql.id(harness.names.login)}`.execute(
+      closed.db,
+    );
+    // A refusal is remembered for a moment; then the tenant is checked again from scratch.
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+
+    const { status, json } = await getMe('closed');
+    expect(status).toBe(200);
+    expect(json).toMatchObject({ name: 'user-of-closed' });
+  }, 30_000);
 
   it('changes nothing in a database it refuses', async () => {
     const { behind, moved } = harness.tenants;

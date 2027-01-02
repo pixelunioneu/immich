@@ -1,5 +1,7 @@
 import { Kysely, sql } from 'kysely';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTenantPostgres } from 'src/tenancy/database/tenant-postgres.js';
+import { TenantRegistry } from 'src/tenancy/tenant-registry.js';
 import { seedUser, startSharedApi, type SharedHarness } from 'test/medium/specs/shared/harness.js';
 
 /**
@@ -62,7 +64,9 @@ describe('shared API: database guards', () => {
   const connection = () => ({ connectionType: 'url' as const, url: harness.loginUrl(harness.names.database('alpha')) });
 
   beforeAll(async () => {
-    harness = await startSharedApi();
+    // One registry slot, so that a request of one tenant pushes the other out of it. The pool settings are for the
+    // server only; the pool sets the tests build themselves take theirs from `settings()`.
+    harness = await startSharedApi({ env: { PU_SHARED_MAX_ACTIVE_TENANTS: '1', PU_SHARED_DB_POOL_SIZE: '2' } });
     pools = await import('src/tenancy/database/tenant-pools.js');
     dialect = await import('src/tenancy/database/tenant-dialect.js');
     context = await import('src/tenancy/tenant-context.js');
@@ -79,6 +83,41 @@ describe('shared API: database guards', () => {
   afterAll(async () => {
     await harness?.close();
   });
+
+  const getMe = (name: string) =>
+    harness.request({ host: `${name}.shared.test`, path: '/api/users/me', headers: { 'x-api-key': `key-${name}` } });
+
+  /** Locks alpha's `user` table from a superuser session, so that its requests stop in the database. */
+  const lockUsersOfAlpha = async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const done = harness.tenants.alpha.db.transaction().execute(async (trx) => {
+      await sql`LOCK TABLE "user" IN ACCESS EXCLUSIVE MODE`.execute(trx);
+      locked();
+      await released;
+    });
+    await isLocked;
+    return async () => {
+      release();
+      await done;
+    };
+  };
+
+  /** Resolves once the server has `count` connections of the shared login waiting for a lock of alpha. */
+  const waitForBlocked = (count: number) =>
+    vi.waitFor(
+      async () => {
+        const { rows } = await sql<{ waiting: number }>`
+          select count(*)::int as waiting from pg_stat_activity
+          where datname = ${harness.names.database('alpha')} and usename = ${harness.names.login}
+            and wait_event_type = 'Lock'
+        `.execute(harness.tenants.alpha.db);
+        expect(rows[0].waiting).toBe(count);
+      },
+      { timeout: 20_000, interval: 50 },
+    );
 
   describe('a tenant pool', () => {
     it('opens the tenant database even though the login URL names another one', async () => {
@@ -330,5 +369,63 @@ describe('shared API: database guards', () => {
         expect(rows).toEqual(['user-of-beta']);
       });
     });
+  });
+
+  describe('one tenant and another', () => {
+    it('serves a request that was in flight when its tenant was evicted', async () => {
+      const registry = harness.app.get(TenantRegistry);
+      const before = await registry.resolve('alpha');
+      // Kept while it is the tenant in use.
+      await expect(registry.resolve('alpha')).resolves.toBe(before);
+
+      const unlock = await lockUsersOfAlpha();
+      let inFlight: ReturnType<typeof getMe>;
+      try {
+        inFlight = getMe('alpha');
+        await waitForBlocked(1);
+        await expect(getMe('beta')).resolves.toMatchObject({ json: { name: 'user-of-beta' } });
+      } finally {
+        await unlock();
+      }
+
+      const reply = await inFlight;
+      expect(reply.status).toBe(200);
+      expect(reply.json).toMatchObject({ name: 'user-of-alpha' });
+      // It was evicted: asked for again, the tenant is activated anew.
+      expect(await registry.resolve('alpha')).not.toBe(before);
+    }, 60_000);
+
+    it('keeps answering one while the whole pool of the other waits for a lock', async () => {
+      await expect(getMe('alpha')).resolves.toMatchObject({ status: 200 });
+
+      const unlock = await lockUsersOfAlpha();
+      let answered = 0;
+      let waiting: ReturnType<typeof getMe>[];
+      try {
+        // Two hold the pool's connections and stop at the lock; the rest queue for a connection.
+        waiting = Array.from({ length: 20 }, () =>
+          getMe('alpha').then((reply) => {
+            answered++;
+            return reply;
+          }),
+        );
+        await waitForBlocked(2);
+
+        for (let index = 0; index < 30; index++) {
+          const reply = await getMe('beta');
+          expect(reply.status).toBe(200);
+          expect(reply.json).toMatchObject({ name: 'user-of-beta' });
+        }
+        // Every request of beta finished while none of alpha had.
+        expect(answered).toBe(0);
+      } finally {
+        await unlock();
+      }
+
+      for (const reply of await Promise.all(waiting)) {
+        expect(reply.status).toBe(200);
+        expect(reply.json).toMatchObject({ name: 'user-of-alpha' });
+      }
+    }, 60_000);
   });
 });
