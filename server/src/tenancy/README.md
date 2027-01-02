@@ -42,6 +42,9 @@ and the activation checks must pass (database identity, storage markers, schema,
 location, config and secrets). A tenant that is refused gets 404, 421 or 503 with a body that
 does not say why. `/api/server/ping` is answered before any of this, for health probes.
 
+The log says why (`refusal-log.ts`): a 404 or 421 at debug, a 5xx as a warning with the reason and
+its cause, once a minute per tenant and reason, with a count of what was left out.
+
 The media root is activated by its real path, which has to be the expected path: a symbolic
 link at the root, or at the tenant or cell directory on the way to it, leads to a refusal (503)
 and never to another tenant's files. The fixed front of `PU_SHARED_MEDIA_ROOT_TEMPLATE` (the

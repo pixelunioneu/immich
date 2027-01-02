@@ -12,6 +12,7 @@ import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { bootstrapTelemetry } from 'src/repositories/telemetry.repository.js';
 import { ApiService } from 'src/services/api.service.js';
+import { createRefusalLog } from 'src/tenancy/refusal-log.js';
 import { TenantRegistry } from 'src/tenancy/tenant-registry.js';
 import { tenantMiddleware } from 'src/tenancy/tenant.middleware.js';
 import { useSwagger } from 'src/utils/misc.js';
@@ -56,8 +57,11 @@ export async function configureExpress(
       tenantMiddleware({
         baseDomain: puShared.api.baseDomain,
         registry: app.get(TenantRegistry),
-        onRefused: ({ tenant, status, reason }) =>
-          logger.debug(`Refused request (tenant=${tenant ?? '-'}, status=${status}, reason=${reason})`),
+        // A 5xx is a tenant that should be served and is not: a warning with its cause, once a minute.
+        onRefused: createRefusalLog({
+          debug: (message) => logger.debug(message),
+          warn: (message) => logger.warn(message),
+        }),
       }),
     );
     logger.log('Initialized shared mode: tenants are resolved from the Host header');
