@@ -323,7 +323,9 @@ export class JobRepository {
   public async removeJob(name: JobName, jobID: string): Promise<void> {
     const existingJob = await this.getQueue(this.getQueueName(name)).getJob(jobID);
     if (existingJob) {
-      await existingJob.remove();
+      // PixelUnion: BullMQ would also remove the children of the job, which it reads as whole keys
+      // from a set the tenant's worker can write. No job here has children, so never follow it.
+      await existingJob.remove({ removeChildren: false });
     }
   }
 }

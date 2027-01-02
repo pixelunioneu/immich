@@ -197,6 +197,27 @@ describe('shared API: job queues per tenant', () => {
       expect(await count('alpha', 'failed')).toBe(0);
       expect(await count('beta', 'failed')).toBe(3);
     });
+
+    it("removes the one job and no job that a tenant's worker names as its child", async () => {
+      await Promise.all(Array.from({ length: 3 }, () => inBeta(() => jobs.queue(CHECK))));
+      const update = { id: 'album', recipientId: 'recipient' };
+      await inAlpha(() => jobs.queue({ name: JobName.NotifyAlbumUpdate, data: { ...update, delay: 60_000 } }));
+
+      // The worker of alpha may write every key of alpha. BullMQ reads the children of a job
+      // from a set beside it, and the members are whole keys: here they name the jobs of beta.
+      const betaPrefix = `${tenantQueuePrefix('tenant', 'beta')}:${QUEUE}`;
+      const betaJobs = await redis.lrange(`${betaPrefix}:wait`, 0, -1);
+      expect(betaJobs).toHaveLength(3);
+      const albumJob = `${tenantQueuePrefix('tenant', 'alpha')}:${QueueName.Notification}:${update.id}/${update.recipientId}`;
+      expect(await redis.exists(albumJob)).toBe(1);
+      await redis.sadd(`${albumJob}:dependencies`, ...betaJobs.map((id) => `${betaPrefix}:${id}`));
+
+      await inAlpha(() => jobs.removeJob(JobName.NotifyAlbumUpdate, `${update.id}/${update.recipientId}`));
+
+      expect(await redis.exists(albumJob)).toBe(0);
+      expect(await count('beta', 'waiting')).toBe(3);
+      expect(await redis.exists(...betaJobs.map((id) => `${betaPrefix}:${id}`))).toBe(3);
+    });
   });
 
   describe('without a tenant', () => {
